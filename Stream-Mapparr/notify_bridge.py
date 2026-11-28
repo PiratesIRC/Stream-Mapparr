@@ -37,6 +37,34 @@ EVENT = "usage_report"
 # check. Separate from EVENT so a routing rule can send it somewhere else.
 FAILURE_EVENT = "scheduled_run_failed"
 
+# The validator's error prefixes, mapped to the name the failure event may
+# carry. Only these names leave the box: the text after a prefix can hold a
+# group name or, for the DB and Validation error items, raw exception text
+# (review finding F1, rule DR-003), so it is never sent.
+_FAILURE_SETTINGS = (
+    ("Profile Name", "Profile Name"),
+    ("Channel Groups", "Channel Groups"),
+    ("Timezone", "Timezone"),
+    ("Channel Databases", "Channel Databases"),
+    ("Email A Report After", "Email A Report After"),
+    ("Email delivery", "Email delivery"),
+    ("DB error", "Database"),
+)
+
+
+def _failed_setting_names(message):
+    """The allowlisted setting names found in a load failure message, in order."""
+    text = str(message or "")
+    _, _, detail = text.partition(" - ")
+    names = []
+    for item in (detail or text).split(";"):
+        item = item.strip()
+        for prefix, name in _FAILURE_SETTINGS:
+            if item.startswith(prefix) and name not in names:
+                names.append(name)
+                break
+    return names
+
 # Everything Newsflasharr needs configured before it can send mail at all. Only
 # the PRESENCE of each is ever checked or reported: smtp_password is one of
 # them and its value must never reach a log line or a toast.
@@ -230,7 +258,12 @@ def emit_scheduled_failure(notify_fn, settings, message, *, trigger=None, today=
         else:
             what = f"The run triggered by {trigger}"
         day = today or time.strftime("%Y-%m-%d")
-        body = (f"{what} stopped before it changed any channel: {message}. "
+        names = _failed_setting_names(message)
+        if names:
+            cause = "the settings check failed on " + ", ".join(names)
+        else:
+            cause = "an unexpected error, written to the container log"
+        body = (f"{what} stopped before it changed any channel: {cause}. "
                 "Nothing was sorted or matched. Run Validate Settings to see "
                 "which setting needs fixing.")
         return bool(notify_fn(

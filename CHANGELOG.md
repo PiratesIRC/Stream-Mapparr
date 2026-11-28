@@ -1,6 +1,6 @@
 # Stream-Mapparr CHANGELOG
 
-## 1.26.3321544 (2026-11-28)
+## 1.26.3321548 (2026-11-28)
 
 ### Added
 
@@ -8,7 +8,9 @@
   the settings check now sends one Newsflasharr error notification a day
   (event `scheduled_run_failed`), naming the setting that failed. Before this
   the only record was a log line. The notification is sent only when
-  Newsflasharr notifications are switched on.
+  Newsflasharr notifications are switched on. It carries the setting name
+  only, never the error text, which can hold details of the database
+  connection.
 
 ## 1.26.3302105 (2026-11-26)
 

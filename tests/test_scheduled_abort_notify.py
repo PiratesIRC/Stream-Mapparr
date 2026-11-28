@@ -49,7 +49,7 @@ def test_a_failed_load_on_the_timer_path_sends_one_error_notification(plugin_mod
     assert event["severity"] == "error"
     assert event["event"] == "scheduled_run_failed"
     assert event["source"] == "stream-mapparr"
-    assert "Profile Name: Not configured" in event["body"]
+    assert "Profile Name" in event["body"]
     assert event["dedup_key"].startswith("scheduled_run_failed:")
 
 
@@ -94,6 +94,36 @@ def test_the_bridge_dedups_by_day():
     emit_scheduled_failure(lambda **kw: sent.append(kw) or True, {"notify_enabled": True},
                            "m", today="2026-11-28")
     assert sent[0]["dedup_key"] == "scheduled_run_failed:2026-11-28"
+
+
+def _body(message):
+    from notify_bridge import emit_scheduled_failure
+    sent = []
+    emit_scheduled_failure(lambda **kw: sent.append(kw) or True, {"notify_enabled": True}, message)
+    return sent[0]["body"]
+
+
+def test_exception_text_never_reaches_the_event_body():
+    """Review finding F1 (DR-003): str(e) from the validator must not leave the box."""
+    body = _body("Cannot load channels - Validation error: connection to server at "
+                 "\"db.internal\" (10.0.0.5), port 5432 failed: password=hunter2")
+    for leaked in ("db.internal", "10.0.0.5", "5432", "hunter2", "connection to server"):
+        assert leaked not in body
+    assert "unexpected error" in body
+
+
+def test_a_db_error_is_named_without_its_text():
+    body = _body("Cannot load channels - DB error: could not translate host name \"pg01\"")
+    assert "Database" in body
+    assert "pg01" not in body
+
+
+def test_only_the_setting_name_is_sent_for_a_known_failure():
+    body = _body("Cannot load channels - Profile Name: Not configured; "
+                 "Channel Groups: 'Secret Group' not found")
+    assert "Profile Name" in body
+    assert "Channel Groups" in body
+    assert "Secret Group" not in body
 
 
 def test_the_bridge_returns_false_and_never_raises_on_a_bad_notify():
