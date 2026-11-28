@@ -106,8 +106,8 @@ def _body(message):
 def test_exception_text_never_reaches_the_event_body():
     """Review finding F1 (DR-003): str(e) from the validator must not leave the box."""
     body = _body("Cannot load channels - Validation error: connection to server at "
-                 "\"db.internal\" (10.0.0.5), port 5432 failed: password=hunter2")
-    for leaked in ("db.internal", "10.0.0.5", "5432", "hunter2", "connection to server"):
+                 "\"db.example\" (192.0.2.5), port 5432 failed: password=hunter2")
+    for leaked in ("db.example", "192.0.2.5", "5432", "hunter2", "connection to server"):
         assert leaked not in body
     assert "unexpected error" in body
 
