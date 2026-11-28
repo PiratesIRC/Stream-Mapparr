@@ -318,7 +318,7 @@ class PluginConfig:
     """
 
     # === PLUGIN METADATA ===
-    PLUGIN_VERSION = "1.26.3302105"
+    PLUGIN_VERSION = "1.26.3321544"
     FUZZY_MATCHER_MIN_VERSION = "25.358.0200"  # Requires custom ignore tags Unicode fix
 
     # Match sensitivity presets (maps select value to threshold number)
@@ -9404,6 +9404,8 @@ class Plugin:
         if load_result.get("status") != "success":
             logger.error(f"[Stream-Mapparr] Failed to load channels: {load_result.get('message', 'Unknown error')}")
             logger.error("[Stream-Mapparr] Scheduled run aborted - cannot proceed without channel data")
+            self._notify_scheduled_failure(settings, logger,
+                                           load_result.get('message', 'Unknown error'), trigger)
             return load_result
         logger.info(f"[Stream-Mapparr] {load_result.get('message', 'Channels loaded successfully')}")
 
@@ -9456,6 +9458,20 @@ class Plugin:
 
         logger.info("[Stream-Mapparr] Scheduled run completed successfully")
         return {"status": "success"}
+
+    def _notify_scheduled_failure(self, settings, logger, message, trigger):
+        """Send the scheduled-run failure event through Newsflasharr. Never raises.
+
+        Contained here because the run has already failed and its result must
+        reach the caller unchanged whatever the notification path does.
+        """
+        try:
+            bridge = self._notify_bridge()
+            if bridge.emit_scheduled_failure(self._notify_client().notify, settings,
+                                             message, trigger=trigger):
+                logger.info("[Stream-Mapparr] Sent the scheduled-run failure notification to Newsflasharr")
+        except Exception as e:
+            logger.debug(f"[Stream-Mapparr] Could not send the scheduled-run failure notification: {e}")
 
     def _iptv_checker_is_running(self, logger):
         """True only when the IPTV Checker progress file says a check is running.

@@ -12,6 +12,7 @@ has shipped before.
 """
 import json
 import os
+import time
 
 _TRIGGERS = ("never", "scheduled", "every_run")
 _DEFAULT_TRIGGER = "scheduled"
@@ -31,6 +32,10 @@ SOURCE = "stream-mapparr"
 # metricsarr both emit usage_report), so an operator reading the routing rules
 # sees one convention rather than three.
 EVENT = "usage_report"
+
+# The event a scheduled or triggered run sends when it stops at the settings
+# check. Separate from EVENT so a routing rule can send it somewhere else.
+FAILURE_EVENT = "scheduled_run_failed"
 
 # Everything Newsflasharr needs configured before it can send mail at all. Only
 # the PRESENCE of each is ever checked or reported: smtp_password is one of
@@ -204,6 +209,41 @@ def emit_reports(notify_fn, settings, written, *, is_scheduled):
     except Exception as e:
         result["skipped_reason"] = f"the emit path raised and was contained: {e}"
     return result
+
+
+def emit_scheduled_failure(notify_fn, settings, message, *, trigger=None, today=None):
+    """Send one error event when a scheduled or triggered run stopped early.
+
+    Measured 2026-11-28: a settings save left the channel profile empty, and
+    two daily runs stopped at the settings check with only an ERROR log line,
+    which docker logs keeps for about ten hours. This event is that line made
+    visible. It obeys the master toggle only: Email A Report After governs
+    reports, and this is not a report. The dedup key carries the date, so a
+    run that fails in several workers or on several slots sends one event a
+    day. Returns True when the client accepted the event. Never raises.
+    """
+    try:
+        if not is_enabled(settings):
+            return False
+        if trigger is None:
+            what = "The scheduled run"
+        else:
+            what = f"The run triggered by {trigger}"
+        day = today or time.strftime("%Y-%m-%d")
+        body = (f"{what} stopped before it changed any channel: {message}. "
+                "Nothing was sorted or matched. Run Validate Settings to see "
+                "which setting needs fixing.")
+        return bool(notify_fn(
+            source=SOURCE,
+            title="Stream-Mapparr scheduled run stopped",
+            event=FAILURE_EVENT,
+            body=body,
+            severity="error",
+            kind="event",
+            dedup_key=f"{FAILURE_EVENT}:{day}",
+        ))
+    except Exception:
+        return False
 
 
 def write_scheduled_run_ts(path, now):

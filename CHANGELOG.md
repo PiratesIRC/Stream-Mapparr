@@ -1,5 +1,15 @@
 # Stream-Mapparr CHANGELOG
 
+## 1.26.3321544 (2026-11-28)
+
+### Added
+
+- A scheduled run, or a run started by an IPTV Checker scan, that stops at
+  the settings check now sends one Newsflasharr error notification a day
+  (event `scheduled_run_failed`), naming the setting that failed. Before this
+  the only record was a log line. The notification is sent only when
+  Newsflasharr notifications are switched on.
+
 ## 1.26.3302105 (2026-11-26)
 
 ### Fixed
