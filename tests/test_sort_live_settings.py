@@ -72,3 +72,37 @@ def test_the_saved_copy_still_applies_when_no_action_primed(plugin_module, monke
     two tests above are measuring the priming and not something else."""
     inst = _instance(plugin_module, monkeypatch)
     assert _sorted(inst) == ["real", "slate"]
+
+
+# Same resolution tier, same source: only the audio codec separates the two.
+AAC = {"id": 3, "name": "aac", "stats": {"width": 1280, "height": 720, "source_fps": 50,
+                                         "audio_codec": "aac", "audio_channels": "stereo"}}
+AC3 = {"id": 4, "name": "ac3", "stats": {"width": 1280, "height": 720, "source_fps": 50,
+                                         "audio_codec": "ac3", "audio_channels": "5.1"}}
+
+
+def _audio_sorted(inst):
+    return [s["name"] for s in inst._sort_streams_by_quality([AC3, AAC])]
+
+
+def test_audio_priorities_come_from_the_live_settings(plugin_module, monkeypatch):
+    """The settings page value must win over the saved settings.json copy."""
+    for key, live, stale in (("audio_codec_priority", "aac", "ac3"),
+                             ("audio_channels_priority", "stereo", "5.1")):
+        inst = _instance(plugin_module, monkeypatch)
+        inst.saved_settings[key] = stale
+        inst.sort_streams_action(dict(LIVE, **{key: live}), _Logger())
+        assert _audio_sorted(inst) == ["aac", "ac3"], key
+
+
+def test_a_cleared_audio_priority_is_not_revived_by_the_saved_copy(plugin_module, monkeypatch):
+    inst = _instance(plugin_module, monkeypatch)
+    inst.saved_settings["audio_codec_priority"] = "aac"
+    inst.sort_streams_action(dict(LIVE, audio_codec_priority=""), _Logger())
+    assert _audio_sorted(inst) == ["ac3", "aac"]      # input order: no audio preference
+
+
+def test_the_saved_audio_priority_still_applies_when_no_action_primed(plugin_module, monkeypatch):
+    inst = _instance(plugin_module, monkeypatch)
+    inst.saved_settings["audio_codec_priority"] = "aac"
+    assert _audio_sorted(inst) == ["aac", "ac3"]

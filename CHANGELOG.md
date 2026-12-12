@@ -1,5 +1,14 @@
 # Stream-Mapparr CHANGELOG
 
+## 1.26.3462038 (2026-12-12)
+
+### Fixed
+
+- The sort reads Audio Channels Priority and Audio Codec Priority from the
+  settings of the action that is running. It read them from the saved
+  `settings.json` copy, so a change on the settings page did not always reach
+  the sort.
+
 ## 1.26.3331356 (2026-11-29)
 
 ### Added

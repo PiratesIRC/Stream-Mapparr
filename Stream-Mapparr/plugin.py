@@ -318,7 +318,7 @@ class PluginConfig:
     """
 
     # === PLUGIN METADATA ===
-    PLUGIN_VERSION = "1.26.3331356"
+    PLUGIN_VERSION = "1.26.3462038"
     FUZZY_MATCHER_MIN_VERSION = "25.358.0200"  # Requires custom ignore tags Unicode fix
 
     # Match sensitivity presets (maps select value to threshold number)
@@ -5134,6 +5134,12 @@ class Plugin:
         # order (bug-139).
         self._content_starved_enabled = self._resolve_demote_content_starved(settings)
         self._content_starved_floor_kbps = self._resolve_content_starved_floor(settings)
+        # Primed here for the same reason: the sort read these two from
+        # saved_settings, so a change on the settings page did not reach it.
+        self._audio_channels_priority = self._parse_priority_list(
+            settings.get('audio_channels_priority'))
+        self._audio_codec_priority = self._parse_priority_list(
+            settings.get('audio_codec_priority'))
         self._load_throughput_cache()
         self._throughput_state_primed = True
 
@@ -5178,9 +5184,8 @@ class Plugin:
         throughput_enabled = bool(getattr(self, '_throughput_sorting_enabled', False))
         cache = getattr(self, '_throughput_cache', None) if throughput_enabled else None
         margin = float(getattr(self, '_bitrate_safety_margin', PluginConfig.DEFAULT_BITRATE_SAFETY_MARGIN))
-        settings = getattr(self, 'saved_settings', {}) or {}
-        channels_priority = self._parse_priority_list(settings.get('audio_channels_priority'))
-        codec_priority = self._parse_priority_list(settings.get('audio_codec_priority'))
+        channels_priority = getattr(self, '_audio_channels_priority', [])
+        codec_priority = getattr(self, '_audio_codec_priority', [])
         # Issue 40. Prefixed ahead of every other dimension so a stream proven
         # to carry almost no video ranks behind everything not proven starved,
         # including unprobed streams carrying no evidence either way. Demotion
