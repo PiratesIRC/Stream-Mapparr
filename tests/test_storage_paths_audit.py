@@ -19,7 +19,6 @@ ALLOWED = {
     # PluginConfig state constants: the legacy paths storage.bind moves (LEGACY_PATHS).
     "/data/stream_mapparr_readouts",
     "/data/stream_mapparr_snapshots",
-    "/data/plugin_stats",
     "/data/stream_mapparr_reports",
     "/data/stream_mapparr_processed.json",
     "/data/stream_mapparr_settings.json",
@@ -36,7 +35,7 @@ ALLOWED = {
     "/data/stream_mapparr_scheduled_run.json",
     "/data/stream_mapparr_throughput_cache.json",
     # Kept as they are: the shared exports folder, IPTV Checker's file, and the copies the
-    # vendored notify and usage clients and notify_bridge name for their own fallbacks.
+    # vendored notify client and notify_bridge name for their own fallbacks.
     "/data/exports",
     "/data/iptv_checker_progress.json",
     # IPTV Checker is the WRITER of the two new progress paths (the Hub route sets the hyphen

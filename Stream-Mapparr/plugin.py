@@ -25,7 +25,6 @@ import threading
 
 # Import FuzzyMatcher from the same directory
 from .fuzzy_matcher import FuzzyMatcher
-from .usage_client import UsageReporter, jsonl_sum, load_plugin_settings, with_usage_field
 from .aliases import CHANNEL_ALIASES, COUNTRY_ALIASES as ALIAS_COUNTRY_OVERRIDES
 from . import country as country_detect
 from . import sm_fields
@@ -427,8 +426,6 @@ class PluginConfig:
     # here before it writes anything. It sits in the plugin data directory, which
     # Dispatcharr's discovery skips, so nothing there is ever loaded as a plugin.
     CHANNEL_SNAPSHOT_DIR = "/data/stream_mapparr_snapshots"
-    # Usage counts keep their own dir; storage.bind moves it with the rest.
-    USAGE_DATA_DIR = "/data/plugin_stats"
     # Shared reports folder: the Newsflasharr side reads it, so it is not per-plugin.
     REPORT_DIR = "/data/stream_mapparr_reports"
     EXPORTS_DIR = "/data/exports"
@@ -448,7 +445,7 @@ class PluginConfig:
     PLUGIN_DB_KEY = _plugin_key_for_dir(os.path.dirname(os.path.abspath(__file__)))
     OPERATION_LOCK_FILE = "/data/stream_mapparr_operation.lock"
     SCHEDULER_LAST_RUN_FILE = "/data/stream_mapparr_scheduler_last_run.json"  # cross-worker slot claim (bug-069)
-    MATCH_TALLY_FILE = "/data/stream_mapparr_match_counts.jsonl"  # append-only lifetime tally behind the public badge
+    MATCH_TALLY_FILE = "/data/stream_mapparr_match_counts.jsonl"  # append-only lifetime tally of streams matched, kept on this install
     SCHEDULER_LOCK_FILE = "/data/stream_mapparr_scheduler.lock"               # flock guard for the claim
     M3U_REFRESH_LOCK_FILE = "/data/stream_mapparr_m3u_refresh.lock"       # flock: serialize event-driven auto-match (whole run)
     M3U_REFRESH_PENDING_FILE = "/data/stream_mapparr_m3u_refresh_pending" # dirty-flag: a later account arrived mid-run -> rerun once
@@ -933,24 +930,6 @@ class SmartRateLimiter:
         """Call this before an operation to pace execution."""
         if not self.disabled and self.base_delay > 0:
             time.sleep(self.base_delay)
-
-# Reports the Streams Matched total and a random install id to the plugin-stats Worker, so
-# the README badges count each install that keeps the setting ticked and runs (README,
-# "Anonymous usage counts"). report() never raises; only the network send runs on a
-# background thread.
-USAGE = UsageReporter(
-    plugin="stream-mapparr",
-    counter="streams_matched",
-    label="Streams Matched",
-    total_fn=lambda: jsonl_sum(PluginConfig.MATCH_TALLY_FILE + "*", key="streams"),
-    settings_fn=lambda: load_plugin_settings(PluginConfig.PLUGIN_DB_KEY),
-    data_dir=PluginConfig.USAGE_DATA_DIR,
-)
-if PluginConfig.STORAGE_MIGRATION is not None and PluginConfig.STORAGE_MIGRATION.install_id_blocked:
-    # The old install id could not be carried over. A fresh one minted here would be a second
-    # install, so this process reports nothing. A settings_fn cannot do this: report() prefers
-    # the settings argument, so an opt-out would still reach the delete path.
-    USAGE.report = lambda *args, **kwargs: None
 
 class _M3URefreshHold:
     """The two M3U refresh lock files, both flock-held, handed out as one (dual-path rollout only).
@@ -1629,13 +1608,7 @@ class Plugin:
                        if f.get("id") == "profile_name"), len(static_fields))
         static_fields.insert(anchor, database_field)
 
-        static_fields.append({
-            "id": "_section_usage",
-            "label": "📊 Anonymous Usage Counts",
-            "type": "info",
-            "description": "The setting below sends this plugin's Streams Matched total and a random id to the plugin author's counter so the public badges can count installs. No names, channels, streams, URLs, providers or settings are sent. Untick it to stop; the README section Anonymous usage counts has the details.",
-        })
-        return with_usage_field(static_fields, USAGE)
+        return static_fields
 
     def get_fields(self, context=None):
         """The settings form for Dispatcharr 0.34 and later.
@@ -2244,15 +2217,8 @@ class Plugin:
                     f"armed: {old or 'none'} is now {new or 'none'}.")
         return merged, parsed
 
-    def _report_usage(self, settings, logger, force=False):
-        """Hand the Streams Matched total to the usage reporter. Never raises."""
-        try:
-            USAGE.report(settings, logger, force=force)
-        except Exception:
-            pass
-
     def _record_streams_matched(self, action_id, channels, streams, dry_run):
-        """Append one line to the lifetime tally the public badge is built from.
+        """Append one line to the lifetime tally of streams matched, kept on this install.
 
         Recorded as it happens because it cannot be reconstructed afterwards.
         last_results.json in the plugin data directory holds only the most recent run,
@@ -2270,8 +2236,7 @@ class Plugin:
         schedule, and a line a day carrying a zero would grow the file forever
         while adding nothing to the total.
 
-        Never raises. This exists to feed a badge and must not be capable of
-        failing a run that has already done its work.
+        Never raises. It must not be capable of failing a run that has already done its work.
         """
         try:
             if dry_run:
@@ -2295,7 +2260,6 @@ class Plugin:
             with storage.tally_lock(getattr(PluginConfig, "STORAGE_LAYOUT", None)):
                 with open(PluginConfig.MATCH_TALLY_FILE, "a", encoding="utf-8") as handle:
                     handle.write(line + "\n")
-            self._report_usage(None, LOGGER, force=True)
         except Exception as e:
             LOGGER.debug(f"[Stream-Mapparr] Could not record the streams-matched tally: {e}")
 
@@ -8016,7 +7980,6 @@ class Plugin:
                     finally:
                         if lock_acquired:
                             self._release_operation_lock(logger)
-                        self._report_usage(settings, logger)
 
                 # Background path: long job, return "started" placeholder so
                 # the HTTP request does not time out. The WebSocket update
@@ -8038,7 +8001,6 @@ class Plugin:
                     finally:
                         if lock_acquired:
                             self._release_operation_lock(logger)
-                        self._report_usage(settings, logger)
 
                 threading.Thread(target=background_runner, name=f"stream-mapparr-{action}", daemon=True).start()
 
@@ -8054,10 +8016,7 @@ class Plugin:
             
             elif action in immediate_actions:
                 # Immediate actions run synchronously and return result
-                try:
-                    return immediate_actions[action](settings, logger)
-                finally:
-                    self._report_usage(settings, logger)
+                return immediate_actions[action](settings, logger)
             
             else:
                 return {"status": "error", "message": f"Unknown action: {action}"}
@@ -9366,17 +9325,10 @@ class Plugin:
                 logger.info("[Stream-Mapparr] [m3u_refresh] a later account finished during the run; matching once more")
         finally:
             self._release_m3u_refresh_flock(lock_fd, logger)
-            self._report_usage(None, logger)
 
         return result
 
     def _run_scheduled_sequence(self, settings, logger, trigger=None):
-        try:
-            return self._run_scheduled_sequence_body(settings, logger, trigger=trigger)
-        finally:
-            self._report_usage(None, logger)
-
-    def _run_scheduled_sequence_body(self, settings, logger, trigger=None):
         """Load channels, then Sort and Match and Assign as the schedule toggles say.
 
         Shared by the timer loop and the IPTV Checker trigger so the two paths

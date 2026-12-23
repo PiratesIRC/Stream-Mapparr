@@ -232,7 +232,6 @@ def test_clear_operation_lock_action_clears_both(rollout):
 
 def test_tally_append_runs_tail_first(rollout):
     p = _plugin(rollout)
-    p._report_usage = lambda *a, **k: None
     layout = rollout.cfg.STORAGE_LAYOUT
     old_tally = rollout.cfg.LEGACY_PATHS["MATCH_TALLY_FILE"]
     new_tally = rollout.cfg.MATCH_TALLY_FILE

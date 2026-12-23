@@ -189,7 +189,6 @@ COLLAPSED_SECTIONS = frozenset((
     "_section_epg_matching",
     "_section_iptv_checker",
     "_section_throughput",
-    "_section_usage",
 ))
 
 # Starting height, in lines, of text fields left as text.

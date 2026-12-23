@@ -37,7 +37,6 @@ OLD_LEAVES = {
     "M3U_REFRESH_PENDING_FILE": "stream_mapparr_m3u_refresh_pending",
     "READOUT_FALLBACK_DIR": "stream_mapparr_readouts",
     "CHANNEL_SNAPSHOT_DIR": "stream_mapparr_snapshots",
-    "USAGE_DATA_DIR": "plugin_stats",
     "SCHEDULER_LAST_RUN_FILE": "stream_mapparr_scheduler_last_run.json",
     "SCHEDULER_LOCK_FILE": "stream_mapparr_scheduler.lock",
     "REPORT_DIR": "stream_mapparr_reports",
@@ -192,7 +191,6 @@ def test_bind_rebinds_every_table_row(storage, roots, monkeypatch):
     assert cfg.M3U_REFRESH_PENDING_FILE == layout.beside(".m3u_refresh_pending")
     assert cfg.READOUT_FALLBACK_DIR == os.path.join(d, "readouts")
     assert cfg.CHANNEL_SNAPSHOT_DIR == os.path.join(d, "snapshots")
-    assert cfg.USAGE_DATA_DIR == os.path.join(d, "usage")
     assert cfg.SCHEDULER_LAST_RUN_FILE == layout.beside(".scheduler_last_run.json")
     assert cfg.SCHEDULER_LOCK_FILE == layout.beside(".scheduler.lock")
     assert cfg.REPORT_DIR == layout.shared_reports_dir("stream-mapparr")
@@ -235,23 +233,6 @@ def test_reimport_does_not_recopy(storage, roots, monkeypatch):
     second = make_cfg(roots.old)
     storage.bind(second, plugin_file(), Log())
     assert second.STORAGE_MIGRATION.skipped_pass is True
-
-
-def test_install_id_blocked_flag_set_on_failed_copy(storage, roots, monkeypatch):
-    use_layout(monkeypatch, storage, layout_of(storage, roots))
-    write(os.path.join(roots.old, "plugin_stats", "stream-mapparr", "install_id"), "abc")
-    real_copy = storage._ps._copy_one
-
-    def fail_install_id(dst, sources, copied):
-        if os.path.basename(dst) == "install_id":
-            raise OSError("denied")
-        return real_copy(dst, sources, copied)
-
-    monkeypatch.setattr(storage._ps, "_copy_one", fail_install_id)
-    cfg = make_cfg(roots.old)
-    storage.bind(cfg, plugin_file(), Log())
-    assert cfg.STORAGE_MIGRATION.install_id_blocked is True
-    assert not os.path.exists(os.path.join(cfg.USAGE_DATA_DIR, "stream-mapparr", "install_id"))
 
 
 # ---------------------------------------------------------------------------
@@ -353,64 +334,6 @@ def test_fresh_install_no_files(storage, roots, monkeypatch):
     plugin = mod.Plugin()
     assert plugin.saved_settings == {"scheduled_times": "0700"}
     assert calls[-1]["scheduled_times"] == "0700"
-
-
-def test_install_id_blocked_never_mints(storage, roots, monkeypatch):
-    layout = layout_of(storage, roots)
-    usage_old = os.path.join(roots.old, "plugin_stats", "stream-mapparr")
-    write(os.path.join(usage_old, "install_id"), "abc")
-
-    def fail_install_id_copy(fresh_storage):
-        real_copy = fresh_storage._ps._copy_one
-
-        def fail_install_id(dst, sources, copied):
-            if os.path.basename(dst) == "install_id":
-                raise OSError("denied")
-            return real_copy(dst, sources, copied)
-
-        monkeypatch.setattr(fresh_storage._ps, "_copy_one", fail_install_id)
-
-    mod = load_bound_plugin(monkeypatch, storage, roots, layout, before_exec=fail_install_id_copy)
-    usage_client = importlib.import_module(mod.__package__ + ".usage_client")
-    real_load = usage_client.load_install_id
-    minted = []
-    monkeypatch.setattr(usage_client, "load_install_id",
-                        lambda directory: minted.append(directory) or real_load(directory))
-    # Opted in (settings {}), no real lock needed on Windows, the background start runs inline,
-    # and the network call is recorded instead of sent.
-    usage = mod.USAGE
-    monkeypatch.setattr(usage, "settings_fn", lambda: {})
-    monkeypatch.setattr(usage, "_lock", lambda fd: True)
-    started = []
-    monkeypatch.setattr(usage, "_start", lambda fn: started.append(fn))
-    sent = []
-    monkeypatch.setattr(usage, "_http", lambda method, url, body: sent.append(url) or 202)
-    patch_plugin(monkeypatch, mod, db_settings=None)
-    assert mod.PluginConfig.STORAGE_MIGRATION.install_id_blocked is True
-    usage.report({}, Log(), force=True)
-    # With the override in place, the production report() queues nothing at all.
-    assert started == []
-    for fn in started:
-        fn()
-    mod.Plugin()
-    install = os.path.join(layout.data_dir, "usage", "stream-mapparr", "install_id")
-    assert not os.path.exists(install)
-    assert minted == []
-    assert sent == []
-
-
-def test_opted_in_send_is_reachable_without_the_override(storage, roots, monkeypatch):
-    """Guards the guard: the same opt-in stubs reach the background send when the override
-    is bypassed, so the no-op assertion in test_install_id_blocked_never_mints is not vacuous."""
-    layout = layout_of(storage, roots)
-    mod = load_bound_plugin(monkeypatch, storage, roots, layout)
-    usage = mod.USAGE
-    monkeypatch.setattr(usage, "settings_fn", lambda: {})
-    monkeypatch.setattr(usage, "_lock", lambda fd: True)
-    started = []
-    monkeypatch.setattr(usage, "_start", lambda fn: started.append(fn))
-    type(usage).report(usage, {}, Log(), force=True)
-    assert started, "the opted-in report did not queue a send"
 
 
 def test_refuse_real_blocks_plugin_writes(storage, monkeypatch):

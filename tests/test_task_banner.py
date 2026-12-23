@@ -26,14 +26,7 @@ def _manifest(plugin_module):
 
 
 @pytest.fixture
-def usage(plugin_module, monkeypatch):
-    fake = types.SimpleNamespace(report=lambda *a, **k: None)
-    monkeypatch.setattr(plugin_module, "USAGE", fake, raising=False)
-    return fake
-
-
-@pytest.fixture
-def plugin(plugin_module, monkeypatch, usage):
+def plugin(plugin_module, monkeypatch):
     p = plugin_module.Plugin.__new__(plugin_module.Plugin)
     p.fuzzy_matcher = None
     p._alias_map = None

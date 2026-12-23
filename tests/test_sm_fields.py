@@ -80,7 +80,7 @@ def test_every_flat_id_is_in_the_034_form_or_mapped(inst, sm):
 def test_every_034_field_sits_in_a_declared_section(inst, sm):
     form = sm.build_form(inst.fields, {}, NAMES, ["UK"])
     sections = {f["id"] for f in form if f["type"] == "section"}
-    assert len(sections) == 11
+    assert len(sections) == 10
     for f in form:
         if f["type"] != "section":
             assert f.get("section") in sections, f["id"]
@@ -331,9 +331,6 @@ def test_run_applies_the_write_back(inst, host_034, monkeypatch):
     monkeypatch.setattr(inst, "validate_settings_action", fake_validate)
     monkeypatch.setattr(inst, "_initialize_fuzzy_matcher", lambda *a: None)
     monkeypatch.setattr(inst, "_build_alias_map", lambda *a: {})
-    # run() reports usage after an action; on Linux the client would start a
-    # real send, which the conftest guard refuses (CI failure 2026-11-21).
-    monkeypatch.setattr(inst, "_report_usage", lambda *a, **k: None)
     inst.run("validate_settings", {"selected_groups": "stale", "channel_group_list": ["News"]})
     assert seen["selected_groups"] == "News"
 

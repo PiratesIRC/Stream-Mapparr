@@ -262,7 +262,6 @@ def _wire(monkeypatch, p):
                             calls.append((_t, is_scheduled)) or {"status": "success"})
     monkeypatch.setattr(p, "_notify_bridge", lambda: types.SimpleNamespace(
         SCHEDULED_RUN_FILE="/x", write_scheduled_run_ts=lambda path, ts: None))
-    monkeypatch.setattr(p, "_report_usage", lambda s, l: None)
     return calls
 
 

@@ -222,7 +222,6 @@ def test_the_tally_append_runs_inside_the_tally_lock(plugin_module, tmp_path, mo
     monkeypatch.setattr(plugin_module.storage, "tally_lock", lock)
     monkeypatch.setattr(plugin_module.storage, "sync_tally_tail", lambda *a, **k: None)
     monkeypatch.setattr(plugin_module.PluginConfig, "STORAGE_LAYOUT", _non_legacy_layout(plugin_module, tmp_path))
-    monkeypatch.setattr(plugin, "_report_usage", lambda *a, **k: None, raising=False)
 
     plugin._record_streams_matched("add_streams_to_channels", 3, 7, dry_run=False)
 
@@ -245,7 +244,6 @@ def test_the_tail_sync_runs_before_the_lock_and_not_inside_it(plugin_module, tmp
     monkeypatch.setattr(plugin_module.storage, "sync_tally_tail",
                         lambda *a, **k: events.append("sync"))
     monkeypatch.setattr(plugin_module.PluginConfig, "STORAGE_LAYOUT", _non_legacy_layout(plugin_module, tmp_path))
-    monkeypatch.setattr(plugin, "_report_usage", lambda *a, **k: None, raising=False)
 
     plugin._record_streams_matched("add_streams_to_channels", 3, 7, dry_run=False)
 

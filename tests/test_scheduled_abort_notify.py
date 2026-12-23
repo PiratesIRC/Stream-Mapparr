@@ -42,7 +42,7 @@ def _wire(monkeypatch, p, load_status="error"):
 def test_a_failed_load_on_the_timer_path_sends_one_error_notification(plugin_module, monkeypatch):
     p = _plugin(plugin_module)
     sent = _wire(monkeypatch, p)
-    result = p._run_scheduled_sequence_body({"notify_enabled": True}, log)
+    result = p._run_scheduled_sequence({"notify_enabled": True}, log)
     assert result["status"] == "error"
     assert len(sent) == 1
     event = sent[0]
@@ -56,7 +56,7 @@ def test_a_failed_load_on_the_timer_path_sends_one_error_notification(plugin_mod
 def test_a_failed_load_on_the_triggered_path_names_the_trigger(plugin_module, monkeypatch):
     p = _plugin(plugin_module)
     sent = _wire(monkeypatch, p)
-    p._run_scheduled_sequence_body({"notify_enabled": True}, log, trigger="IPTV Checker scan")
+    p._run_scheduled_sequence({"notify_enabled": True}, log, trigger="IPTV Checker scan")
     assert len(sent) == 1
     assert "IPTV Checker scan" in sent[0]["body"]
 
@@ -64,15 +64,15 @@ def test_a_failed_load_on_the_triggered_path_names_the_trigger(plugin_module, mo
 def test_nothing_is_sent_when_notifications_are_switched_off(plugin_module, monkeypatch):
     p = _plugin(plugin_module)
     sent = _wire(monkeypatch, p)
-    p._run_scheduled_sequence_body({"notify_enabled": False}, log)
-    p._run_scheduled_sequence_body({}, log)
+    p._run_scheduled_sequence({"notify_enabled": False}, log)
+    p._run_scheduled_sequence({}, log)
     assert sent == []
 
 
 def test_a_successful_load_sends_no_failure_notification(plugin_module, monkeypatch):
     p = _plugin(plugin_module)
     sent = _wire(monkeypatch, p, load_status="success")
-    p._run_scheduled_sequence_body({"notify_enabled": True, "scheduled_sort_streams": True}, log)
+    p._run_scheduled_sequence({"notify_enabled": True, "scheduled_sort_streams": True}, log)
     assert sent == []
 
 
@@ -83,7 +83,7 @@ def test_a_failing_emit_never_changes_the_returned_result(plugin_module, monkeyp
     def boom(**kw):
         raise RuntimeError("spool gone")
     monkeypatch.setattr(p, "_notify_client", lambda: types.SimpleNamespace(notify=boom))
-    result = p._run_scheduled_sequence_body({"notify_enabled": True}, log)
+    result = p._run_scheduled_sequence({"notify_enabled": True}, log)
     assert result["status"] == "error"
     assert "Profile Name" in result["message"]
 
