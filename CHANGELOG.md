@@ -1,13 +1,14 @@
 # Stream-Mapparr CHANGELOG
 
-## 1.26.3611651 (2026-12-27)
+## 1.26.3611656 (2026-12-27)
 
 ### Security
 
 - If you posted a container log publicly after running Probe Stream
   Throughput, check it. A failed probe wrote the full stream URL to the log,
-  and that URL usually holds the provider user name and password. The log now
-  gives the stream id.
+  and that URL usually holds the provider user name and password. A probe that
+  worked wrote the host name of the provider. The log now gives the stream id
+  or name, never the address.
 - Error text no longer reaches the log, the result messages or the reports.
   A database error can name the host and the login. Most errors now show their
   type, for example `OperationalError`. Errors that only describe code, JSON or

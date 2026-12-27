@@ -248,3 +248,25 @@ def test_a_probe_never_logs_the_stream_url(plugin_module, monkeypatch, caplog, o
     assert "stream 4711" in caplog.text
     for leak in ("host.example", "user1", "pass1"):
         assert leak not in caplog.text
+
+
+def test_the_probe_result_holds_the_host_without_a_login(plugin_module, monkeypatch):
+    login = "user1:" + "pass1"
+    data = [b"x" * 70000]
+    response = types.SimpleNamespace(
+        read=lambda n: data.pop() if data else b"", close=lambda: None,
+        geturl=lambda: f"http://{login}@host.example:8080/1.ts")
+    monkeypatch.setattr(plugin_module.urllib.request, "urlopen", lambda req, timeout: response)
+    p = plugin_module.Plugin.__new__(plugin_module.Plugin)
+    mbps, edge = p._probe_stream_throughput(URL, 1, None, LOGGER, stream_id=4711)
+    assert mbps > 0
+    assert edge == "host.example:8080"
+
+
+def test_no_log_call_prints_the_probe_host():
+    tree = ast.parse((PACKAGE / "plugin.py").read_text(encoding="utf-8"))
+    printed = [n.lineno for n in ast.walk(tree)
+               if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+               and n.func.attr in ("debug", "info", "warning", "error")
+               for v in ast.walk(n) if isinstance(v, ast.Name) and v.id in ("edge", "edge_host", "edges")]
+    assert printed == []

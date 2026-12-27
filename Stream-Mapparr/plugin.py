@@ -345,7 +345,7 @@ class PluginConfig:
     """
 
     # === PLUGIN METADATA ===
-    PLUGIN_VERSION = "1.26.3611651"
+    PLUGIN_VERSION = "1.26.3611656"
     FUZZY_MATCHER_MIN_VERSION = "25.358.0200"  # Requires custom ignore tags Unicode fix
 
     # Match sensitivity presets (maps select value to threshold number)
@@ -1354,7 +1354,7 @@ class Plugin:
                 "label": "⏪ Prefer Catch-up Streams",
                 "type": "boolean",
                 "default": PluginConfig.DEFAULT_PREFER_CATCHUP_STREAMS,
-                "help_text": "When enabled, streams with catch-up are placed ahead of quality and M3U source priority. The first stream is also the one that plays live, so a lower quality stream with catch-up can become the live picture. The same-country and East/West rules still come first, and a dead or placeholder stream gets no preference. Dispatcharr's archive playback finds a catch-up stream anywhere in the channel's list, so this is only needed when you want it first.",
+                "help_text": "When enabled, streams with catch-up are placed ahead of quality and M3U source priority. The first stream is also the one that plays live, so a lower quality stream with catch-up can become the live picture. The same-country and East/West rules still come first, and a dead stream gets no preference, nor does a placeholder stream when Demote Placeholder Streams is on. Dispatcharr's archive playback finds a catch-up stream anywhere in the channel's list, so this is only needed when you want it first.",
             },
             {
                 "id": "allow_same_name_streams",
@@ -5715,7 +5715,8 @@ class Plugin:
         edge_host = None
         try:
             from urllib.parse import urlparse
-            edge_host = urlparse(resp.geturl()).netloc or None
+            # netloc can start with user:password@; keep the host and port only.
+            edge_host = urlparse(resp.geturl()).netloc.rpartition("@")[2] or None
         except Exception:
             pass
 
@@ -11438,7 +11439,7 @@ class Plugin:
                     probed_ok += 1
                     logger.info(
                         f"[Stream-Mapparr] {stream.get('name', stream['id'])}: "
-                        f"{mbps:.2f} Mbps (nominal ~{nominal:.2f}) edge={edge or 'n/a'}"
+                        f"{mbps:.2f} Mbps (nominal ~{nominal:.2f})"
                     )
                 tracker.update(1)
 
