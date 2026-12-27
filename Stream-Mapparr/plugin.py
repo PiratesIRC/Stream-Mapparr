@@ -12,6 +12,7 @@ import urllib.request
 import urllib.error
 import time
 import sys
+import traceback
 import types
 import unicodedata
 import pytz
@@ -193,6 +194,33 @@ def _escape_invisibles(text):
         else:
             out.append(ch)
     return "".join(out)
+
+
+# Exception types whose text names code or a position in the user's own JSON or
+# pattern, never a host, a login or a path. Compared exactly, not by isinstance:
+# a driver may subclass one of them and put anything in the message.
+_EXC_TEXT_IS_SAFE = frozenset({
+    TypeError, AttributeError, NameError, UnboundLocalError, IndexError,
+    ImportError, ModuleNotFoundError, json.JSONDecodeError, re.error,
+})
+
+
+def _exc_label(exc):
+    """What a log line, a returned message or a report may say about an exception.
+
+    Users paste logs into support threads, and the text of a database error can
+    hold the host and the login. tests/test_exception_label.py refuses any other
+    use of a caught exception in this file.
+    """
+    name = type(exc).__name__
+    if type(exc) in _EXC_TEXT_IS_SAFE:
+        return f"{name}: {exc}"
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"{name} {exc.code}"
+    errno = getattr(exc, "errno", None)
+    if isinstance(exc, OSError) and isinstance(errno, int) and errno > 0:
+        return f"{name}: {os.strerror(errno)}"
+    return name
 
 
 def _coerce_bool(value, default=False):
@@ -1607,11 +1635,11 @@ class Plugin:
                     "label": "No channel databases found. Place XX_channels.json files in the plugin directory.",
                 }
         except Exception as e:
-            LOGGER.error(f"[Stream-Mapparr] Error loading channel databases for settings: {e}")
+            LOGGER.error(f"[Stream-Mapparr] Error loading channel databases for settings: {_exc_label(e)}")
             database_field = {
                 "id": "database_error",
                 "type": "info",
-                "label": f"Error loading channel databases: {e}",
+                "label": f"Error loading channel databases: {_exc_label(e)}",
             }
 
         # The channel database defines matching SCOPE rather than tuning it: it decides
@@ -1646,7 +1674,7 @@ class Plugin:
                 flat, settings, self._pick_list_names(),
                 sorted(country_detect.KNOWN_COUNTRY_CODES), LOGGER)
         except Exception as exc:
-            LOGGER.warning(f"[Stream-Mapparr] Sectioned settings form failed, using the flat form: {exc}")
+            LOGGER.warning(f"[Stream-Mapparr] Sectioned settings form failed, using the flat form: {_exc_label(exc)}")
             return flat
 
     def _pick_list_names_changed(self, logger, path=None):
@@ -1677,7 +1705,7 @@ class Plugin:
             logger.info(f"[Stream-Mapparr] Settings pick lists changed ({', '.join(changed)}); requesting a plugin reload")
             return True
         except Exception as exc:
-            logger.warning(f"[Stream-Mapparr] Could not compare the settings pick-list names: {exc}")
+            logger.warning(f"[Stream-Mapparr] Could not compare the settings pick-list names: {_exc_label(exc)}")
             return False
 
     def _with_pick_list_reload(self, result, logger):
@@ -1708,7 +1736,7 @@ class Plugin:
             out["_dispatcharr"] = {"refresh": "plugin"}
             return out
         except Exception as exc:
-            logger.warning(f"[Stream-Mapparr] Could not request a plugin reload: {exc}")
+            logger.warning(f"[Stream-Mapparr] Could not request a plugin reload: {_exc_label(exc)}")
             return result
 
     @staticmethod
@@ -1737,7 +1765,7 @@ class Plugin:
             try:
                 names[new_id] = [str(n) for n in query() if n]
             except Exception as exc:
-                LOGGER.warning(f"[Stream-Mapparr] Could not read names for the {new_id} settings list: {exc}")
+                LOGGER.warning(f"[Stream-Mapparr] Could not read names for the {new_id} settings list: {_exc_label(exc)}")
                 names[new_id] = []
         return names
 
@@ -2061,7 +2089,7 @@ class Plugin:
         try:
             return sm_fields.legacy_settings(settings)
         except Exception as exc:
-            LOGGER.warning(f"[Stream-Mapparr] Could not read the 0.34 settings form values: {exc}")
+            LOGGER.warning(f"[Stream-Mapparr] Could not read the 0.34 settings form values: {_exc_label(exc)}")
             return settings
 
     def _enabled_in_db(self):
@@ -2136,7 +2164,7 @@ class Plugin:
             # This runs while the plugin is being constructed, on a path
             # Dispatcharr walks constantly, so it must never be the reason a
             # request fails.
-            LOGGER.error(f"[Stream-Mapparr] Could not reconcile the schedule with the database: {e}")
+            LOGGER.error(f"[Stream-Mapparr] Could not reconcile the schedule with the database: {_exc_label(e)}")
 
     def _refresh_schedule_from_db(self, settings, scheduled_times):
         """Return the (settings, times) the scheduler loop should use from here on.
@@ -2170,7 +2198,7 @@ class Plugin:
         try:
             db_settings = self._settings_from_db()
         except Exception as e:
-            LOGGER.debug(f"[Stream-Mapparr] Could not re-read the schedule: {e}")
+            LOGGER.debug(f"[Stream-Mapparr] Could not re-read the schedule: {_exc_label(e)}")
             return settings, scheduled_times
         finally:
             # This thread lives for the life of the process and sleeps between
@@ -2273,12 +2301,12 @@ class Plugin:
                 try:
                     storage.sync_tally_tail(PluginConfig.STORAGE_LAYOUT, PluginConfig.MATCH_TALLY_FILE, LOGGER)
                 except Exception as e:
-                    LOGGER.debug(f"[Stream-Mapparr] Could not append the old tally tail: {e}")
+                    LOGGER.debug(f"[Stream-Mapparr] Could not append the old tally tail: {_exc_label(e)}")
             with storage.tally_lock(getattr(PluginConfig, "STORAGE_LAYOUT", None)):
                 with open(PluginConfig.MATCH_TALLY_FILE, "a", encoding="utf-8") as handle:
                     handle.write(line + "\n")
         except Exception as e:
-            LOGGER.debug(f"[Stream-Mapparr] Could not record the streams-matched tally: {e}")
+            LOGGER.debug(f"[Stream-Mapparr] Could not record the streams-matched tally: {_exc_label(e)}")
 
     def _load_settings(self):
         """Load saved settings from disk, then let the database correct them."""
@@ -2290,7 +2318,7 @@ class Plugin:
             else:
                 self.saved_settings = {}
         except Exception as e:
-            LOGGER.error(f"[Stream-Mapparr] Error loading settings: {e}")
+            LOGGER.error(f"[Stream-Mapparr] Error loading settings: {_exc_label(e)}")
             self.saved_settings = {}
         self._reconcile_schedule_with_db()
         if self.saved_settings:
@@ -2303,7 +2331,7 @@ class Plugin:
             self.saved_settings = settings
             LOGGER.info("[Stream-Mapparr] Settings saved successfully")
         except Exception as e:
-            LOGGER.error(f"[Stream-Mapparr] Error saving settings: {e}")
+            LOGGER.error(f"[Stream-Mapparr] Error saving settings: {_exc_label(e)}")
 
     def update_schedule_action(self, settings, logger):
         """Save settings and update scheduled tasks"""
@@ -2343,8 +2371,8 @@ class Plugin:
                     "message": "Scheduled times cleared. Background scheduler stopped."
                 }
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] Error updating schedule: {e}")
-            return {"status": "error", "message": f"Error updating schedule: {e}"}
+            logger.error(f"[Stream-Mapparr] Error updating schedule: {_exc_label(e)}")
+            return {"status": "error", "message": f"Error updating schedule: {_exc_label(e)}"}
 
     def cleanup_periodic_tasks_action(self, settings, logger):
         """Remove orphaned Celery periodic tasks from old plugin versions"""
@@ -2396,10 +2424,8 @@ class Plugin:
                 "message": "django_celery_beat not available. No cleanup needed."
             }
         except Exception as e:
-            logger.error(f"Error cleaning up periodic tasks: {e}")
-            import traceback
-            logger.error(f"Traceback: {traceback.format_exc()}")
-            return {"status": "error", "message": f"Error cleaning up periodic tasks: {e}"}
+            self._log_exception(logger, "Error cleaning up periodic tasks", e)
+            return {"status": "error", "message": f"Error cleaning up periodic tasks: {_exc_label(e)}"}
 
     def _dispatcharr_timezone(self):
         """Resolve the effective timezone from Dispatcharr's global setting.
@@ -2414,7 +2440,7 @@ class Plugin:
             from core.models import CoreSettings
             return coerce_timezone(CoreSettings.get_system_time_zone())
         except Exception as e:
-            LOGGER.debug(f"[Stream-Mapparr] Could not read Dispatcharr timezone, using UTC: {e}")
+            LOGGER.debug(f"[Stream-Mapparr] Could not read Dispatcharr timezone, using UTC: {_exc_label(e)}")
             return "UTC"
 
     def _get_system_timezone(self, settings=None):
@@ -2502,7 +2528,7 @@ class Plugin:
                 if fcntl is not None:
                     fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX)  # blocking; held only for the stamp
             except OSError as e:
-                logger.warning(f"[Stream-Mapparr] scheduler lock unavailable ({e}); proceeding without cross-worker guard")
+                logger.warning(f"[Stream-Mapparr] scheduler lock unavailable ({_exc_label(e)}); proceeding without cross-worker guard")
                 # QA: close before nulling — if open() succeeded but flock() raised,
                 # the fd would otherwise leak (the finally guards on lock_fd not None).
                 if lock_fd is not None:
@@ -2568,7 +2594,7 @@ class Plugin:
                 storage.atomic_write_json(path, records[path])
             return True
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] scheduled slot {time_key} skipped: claim failed ({e})")
+            logger.error(f"[Stream-Mapparr] scheduled slot {time_key} skipped: claim failed ({_exc_label(e)})")
             return False
         finally:
             for handle in reversed(held):
@@ -2616,7 +2642,7 @@ class Plugin:
                 self._ensure_state_dir(path)
                 fd = open(path, "a")
             except OSError as e:
-                logger.warning(f"[Stream-Mapparr] could not open m3u-refresh lock {path}: {e}")
+                logger.warning(f"[Stream-Mapparr] could not open m3u-refresh lock {path}: {_exc_label(e)}")
                 return None
             if fcntl is None:
                 return fd  # degraded single-process path
@@ -2847,9 +2873,7 @@ class Plugin:
                                 self._run_scheduled_sequence(settings, LOGGER)
                                     
                             except Exception as e:
-                                LOGGER.error(f"[Stream-Mapparr] Error in scheduled scan: {e}")
-                                import traceback
-                                LOGGER.error(f"[Stream-Mapparr] Traceback: {traceback.format_exc()}")
+                                self._log_exception(LOGGER, "Error in scheduled scan", e)
                             
                             # Mark as executed for today's date
                             last_run[scheduled_time] = current_date
@@ -2859,7 +2883,7 @@ class Plugin:
                     stop_event.wait(PluginConfig.SCHEDULER_CHECK_INTERVAL)
 
                 except Exception as e:
-                    LOGGER.error(f"[Stream-Mapparr] Error in scheduler loop: {e}")
+                    self._log_exception(LOGGER, "Error in scheduler loop", e)
                     stop_event.wait(PluginConfig.SCHEDULER_ERROR_WAIT)
 
         state.stop_event = stop_event
@@ -3005,9 +3029,9 @@ class Plugin:
         try:
             streams = self._get_all_streams(logger)
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] Could not load streams: {e}")
+            logger.error(f"[Stream-Mapparr] Could not load streams: {_exc_label(e)}")
             return {"status": "error",
-                    "error": f"Could not load the stream list ({e})."}
+                    "error": f"Could not load the stream list ({_exc_label(e)})."}
 
         both = agree = 0
         disagreements = []
@@ -3064,7 +3088,7 @@ class Plugin:
         except Exception as e:
             # The readout still has to reach the operator, and a toast cannot
             # carry it, so say plainly that the file is missing.
-            logger.warning(f"[Stream-Mapparr] Could not write the country check: {e}")
+            logger.warning(f"[Stream-Mapparr] Could not write the country check: {_exc_label(e)}")
             path = None
 
         if both == 0:
@@ -3111,9 +3135,9 @@ class Plugin:
         try:
             streams = self._get_all_streams(logger)
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] Could not load streams: {e}")
+            logger.error(f"[Stream-Mapparr] Could not load streams: {_exc_label(e)}")
             return {"status": "error",
-                    "error": f"Could not load the stream list ({e})."}
+                    "error": f"Could not load the stream list ({_exc_label(e)})."}
 
         settings = settings if isinstance(settings, dict) else {}
         patterns = self._resolve_epg_placeholder_patterns(settings)
@@ -3151,7 +3175,7 @@ class Plugin:
         except Exception as e:
             # A toast cannot carry the readout, so say plainly that the file is
             # missing rather than reporting a success the operator cannot read.
-            logger.warning(f"[Stream-Mapparr] Could not write the placeholder scan: {e}")
+            logger.warning(f"[Stream-Mapparr] Could not write the placeholder scan: {_exc_label(e)}")
             path = None
 
         if not families:
@@ -3241,7 +3265,7 @@ class Plugin:
                 self._own_csv_exports(),
                 key=os.path.getmtime, reverse=True)
         except Exception as e:
-            logger.warning(f"[Stream-Mapparr] Could not list CSV exports: {e}")
+            logger.warning(f"[Stream-Mapparr] Could not list CSV exports: {_exc_label(e)}")
             return None
         if not newest:
             return None
@@ -3254,7 +3278,7 @@ class Plugin:
             # exists to prevent. No attachment is the safe answer.
             logger.warning(
                 f"[Stream-Mapparr] Not attaching a CSV: the M3U account names "
-                f"could not be read, so they could not be removed ({e})")
+                f"could not be read, so they could not be removed ({_exc_label(e)})")
             return None
 
         try:
@@ -3268,7 +3292,7 @@ class Plugin:
                 fh.write(cleaned + "\n")
             return out
         except Exception as e:
-            logger.warning(f"[Stream-Mapparr] Could not build the sanitised CSV: {e}")
+            logger.warning(f"[Stream-Mapparr] Could not build the sanitised CSV: {_exc_label(e)}")
             return None
 
     def _email_bug_report(self, settings, logger, text, csv_path):
@@ -3395,11 +3419,11 @@ class Plugin:
                            f"file below.")
             return {"status": "success", "message": message, "file": path}
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] Could not write the bug report template: {e}")
+            logger.error(f"[Stream-Mapparr] Could not write the bug report template: {_exc_label(e)}")
             return {
                 "status": "error",
                 "error": (
-                    f"Could not write the bug report file ({e}). You can still open an "
+                    f"Could not write the bug report file ({_exc_label(e)}). You can still open an "
                     f"issue at {self.ISSUES_URL} ; please include the version {self.version}, "
                     f"which action you ran, and your latest CSV from /data/exports."
                 ),
@@ -3428,13 +3452,23 @@ class Plugin:
                     default = (country_code == 'US')
                     databases.append({'id': country_code, 'label': label, 'default': default, 'file_path': channel_file, 'filename': filename})
                 except Exception as e:
-                    LOGGER.warning(f"[Stream-Mapparr] Error reading database file {channel_file}: {e}")
+                    LOGGER.warning(f"[Stream-Mapparr] Error reading database file {channel_file}: {_exc_label(e)}")
                     continue
             if len(databases) == 1:
                 databases[0]['default'] = True
         except Exception as e:
-            LOGGER.error(f"[Stream-Mapparr] Error scanning for channel databases: {e}")
+            LOGGER.error(f"[Stream-Mapparr] Error scanning for channel databases: {_exc_label(e)}")
         return databases
+
+    @staticmethod
+    def _log_exception(logger, what, exc):
+        """Log an exception by its label, then the stack frames.
+
+        format_tb gives the frames without the exception's own message, which
+        the usual full traceback ends with.
+        """
+        logger.error(f"[Stream-Mapparr] {what}: {_exc_label(exc)}")
+        logger.error("[Stream-Mapparr] Traceback:\n" + "".join(traceback.format_tb(exc.__traceback__)))
 
     def _get_bool_setting(self, settings, key, default=False):
         """Coerce a setting that may be a bool or a string ('true'/'yes'/'1', case-insensitive)."""
@@ -3463,7 +3497,7 @@ class Plugin:
                 self._ensure_state_dir(path)
                 open(path, "a").close()
             except OSError as e:
-                logger.warning(f"[Stream-Mapparr] could not set m3u-refresh pending marker: {e}")
+                logger.warning(f"[Stream-Mapparr] could not set m3u-refresh pending marker: {_exc_label(e)}")
 
     def _clear_m3u_refresh_pending(self, logger):
         for path in self._state_paths("M3U_REFRESH_PENDING_FILE"):
@@ -3472,7 +3506,7 @@ class Plugin:
             except FileNotFoundError:
                 pass
             except OSError as e:
-                logger.warning(f"[Stream-Mapparr] could not clear m3u-refresh pending marker: {e}")
+                logger.warning(f"[Stream-Mapparr] could not clear m3u-refresh pending marker: {_exc_label(e)}")
 
     def _m3u_refresh_pending_set(self, logger=None):
         return any(os.path.exists(path) for path in self._state_paths("M3U_REFRESH_PENDING_FILE"))
@@ -3708,12 +3742,12 @@ class Plugin:
         try:
             data = json.loads(raw)
             if not isinstance(data, list):
-                raise ValueError("top level must be a JSON array")
+                raise TypeError("top level must be a JSON array")
         except Exception as e:
             LOGGER.warning(f"[Stream-Mapparr] {setting_key}: invalid JSON - "
-                           f"feature disabled: {e}")
+                           f"feature disabled: {_exc_label(e)}")
             return [], [{"index": 0, "pattern": raw[:80], "status": "invalid_json_shape",
-                         "detail": str(e)}]
+                         "detail": _exc_label(e)}]
 
         rules, report = [], []
         for i, entry in enumerate(data):
@@ -3739,7 +3773,7 @@ class Plugin:
             try:
                 compiled = re.compile(pattern)
             except re.error as e:
-                _reject("compile_error", str(e), pattern)
+                _reject("compile_error", _exc_label(e), pattern)
                 continue
             if _pattern_is_unsafe(pattern):
                 _reject("unsafe_pattern",
@@ -3850,7 +3884,7 @@ class Plugin:
                     lock_acquired = True
                     self.add_streams_to_channels_action(forced, logger)
                 except Exception as e:
-                    logger.error(f"[Stream-Mapparr] Email Report Now failed: {e}")
+                    logger.error(f"[Stream-Mapparr] Email Report Now failed: {_exc_label(e)}")
                 finally:
                     if lock_acquired:
                         self._release_operation_lock(logger)
@@ -3863,8 +3897,8 @@ class Plugin:
                                "Newsflasharr's queue, not yet in your inbox. Watch "
                                "the Docker logs for the result."}
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] Email Report Now failed: {e}")
-            return {"status": "error", "error": f"Email Report Now failed: {e}"}
+            logger.error(f"[Stream-Mapparr] Email Report Now failed: {_exc_label(e)}")
+            return {"status": "error", "error": f"Email Report Now failed: {_exc_label(e)}"}
 
     def _report_delivery_gap(self, settings):
         """Return a plain warning when the report settings cannot produce a report.
@@ -3934,7 +3968,7 @@ class Plugin:
         try:
             row = StoredPluginConfig.objects.filter(key="newsflasharr").first()
         except Exception as e:
-            return [f"Could not read Newsflasharr's configuration: {e}"]
+            return [f"Could not read Newsflasharr's configuration: {_exc_label(e)}"]
         if row is None:
             return ["Newsflasharr is not installed, and it is what actually sends the mail."]
 
@@ -3988,9 +4022,9 @@ class Plugin:
                         f"queued for delivery")
             return outcome
         except Exception as e:
-            logger.warning(f"[Stream-Mapparr] Report emit suppressed: {e}")
+            logger.warning(f"[Stream-Mapparr] Report emit suppressed: {_exc_label(e)}")
             return {"sent": 0,
-                    "skipped_reason": f"the report path raised and was contained: {e}"}
+                    "skipped_reason": f"the report path raised and was contained: {_exc_label(e)}"}
 
     # ── EPG-aware placeholder matching ─────────────────────────────────────
     # Some providers give PPV/event slots generic placeholder names (channel AND
@@ -4031,7 +4065,7 @@ class Plugin:
                 candidate = re.compile(pattern, re.IGNORECASE)
             except re.error as e:
                 LOGGER.warning(f"[Stream-Mapparr] epg_placeholder_name_patterns: "
-                               f"skipping invalid pattern {pattern!r}: {e}")
+                               f"skipping invalid pattern {pattern!r}: {_exc_label(e)}")
                 continue
             if _pattern_is_unsafe(pattern):
                 LOGGER.warning(f"[Stream-Mapparr] epg_placeholder_name_patterns: "
@@ -4148,7 +4182,7 @@ class Plugin:
                      .values_list('title', flat=True)
                      .first())
         except Exception as e:
-            LOGGER.debug(f"[Stream-Mapparr] EPG lookup failed for epg_data_id={epg_data_id}: {e}")
+            LOGGER.debug(f"[Stream-Mapparr] EPG lookup failed for epg_data_id={epg_data_id}: {_exc_label(e)}")
             if epg_title_cache is not None:
                 epg_title_cache[epg_data_id] = None
             return None
@@ -4192,7 +4226,7 @@ class Plugin:
                 from apps.epg.models import EPGData
                 epg_data_id = EPGData.objects.filter(tvg_id=tvg_id).values_list('id', flat=True).first()
             except Exception as e:
-                LOGGER.debug(f"[Stream-Mapparr] EPGData lookup failed for tvg_id={tvg_id}: {e}")
+                LOGGER.debug(f"[Stream-Mapparr] EPGData lookup failed for tvg_id={tvg_id}: {_exc_label(e)}")
                 epg_data_id = None
             epg_data_id_cache[tvg_id] = epg_data_id
         if not epg_data_id:
@@ -4312,7 +4346,7 @@ class Plugin:
                 )
                 LOGGER.debug(f"[Stream-Mapparr] Initialized FuzzyMatcher with threshold: {match_threshold}")
             except Exception as e:
-                LOGGER.warning(f"[Stream-Mapparr] Failed to initialize FuzzyMatcher: {e}")
+                LOGGER.warning(f"[Stream-Mapparr] Failed to initialize FuzzyMatcher: {_exc_label(e)}")
                 self.fuzzy_matcher = None
 
     def _build_alias_map(self, settings, country):
@@ -4372,7 +4406,7 @@ class Plugin:
             custom = json.loads(custom_str)
         except (json.JSONDecodeError, ValueError) as e:
             detail = (f"{e.msg} at line {e.lineno} column {e.colno}"
-                      if isinstance(e, json.JSONDecodeError) else str(e))
+                      if isinstance(e, json.JSONDecodeError) else _exc_label(e))
             return {}, f"not valid JSON ({detail})", []
         if isinstance(custom, list):
             return {}, ("the box holds a list. Put every channel in one object, "
@@ -4580,7 +4614,7 @@ class Plugin:
             logger.info("[Stream-Mapparr] Frontend refresh triggered via WebSocket")
             return True
         except Exception as e:
-            logger.warning(f"[Stream-Mapparr] Could not trigger frontend refresh: {e}")
+            logger.warning(f"[Stream-Mapparr] Could not trigger frontend refresh: {_exc_label(e)}")
         return False
 
     @staticmethod
@@ -5601,7 +5635,7 @@ class Plugin:
                         self._throughput_cache = data
                         return
         except Exception as e:
-            LOGGER.warning(f"[Stream-Mapparr] Could not load throughput cache: {e}")
+            LOGGER.warning(f"[Stream-Mapparr] Could not load throughput cache: {_exc_label(e)}")
         self._throughput_cache = {}
 
     def _save_throughput_cache(self):
@@ -5611,7 +5645,7 @@ class Plugin:
             with open(path, 'w') as f:
                 json.dump(self._throughput_cache or {}, f, indent=2)
         except Exception as e:
-            LOGGER.warning(f"[Stream-Mapparr] Could not save throughput cache: {e}")
+            LOGGER.warning(f"[Stream-Mapparr] Could not save throughput cache: {_exc_label(e)}")
 
     def _is_probe_fresh(self, entry, ttl_minutes):
         """True if the cached probe is within TTL AND has a measured value.
@@ -5637,13 +5671,14 @@ class Plugin:
         now = timezone.now()
         return (now - measured).total_seconds() < ttl_minutes * 60
 
-    def _probe_stream_throughput(self, url, duration_s, user_agent, logger):
+    def _probe_stream_throughput(self, url, duration_s, user_agent, logger, stream_id=None):
         """Open URL, read bytes for `duration_s` seconds, return (mbps, edge_ip).
 
         Returns (None, None) on failure. edge_ip is the host of the final URL after
         redirects — useful for diagnostics and dedup. We don't resolve it to an IP
         here to avoid an extra DNS round-trip; the host string is enough to spot
         per-edge throttling patterns when the same hostname resolves to one IP.
+        The log lines name the stream id, never the URL: it holds the provider login.
         """
         try:
             req = urllib.request.Request(url, headers={'User-Agent': user_agent or PluginConfig.DEFAULT_PROBE_USER_AGENT})
@@ -5651,7 +5686,7 @@ class Plugin:
             resp = urllib.request.urlopen(req, timeout=10)
         except Exception as e:
             # Surface at WARNING so an "all probes failed" run is visible in normal logs.
-            logger.warning(f"[Stream-Mapparr] Probe open failed for {url}: {type(e).__name__}: {e}")
+            logger.warning(f"[Stream-Mapparr] Probe open failed for stream {stream_id}: {_exc_label(e)}")
             return None, None
 
         edge_host = None
@@ -5674,7 +5709,7 @@ class Plugin:
                     break
                 bytes_read += len(chunk)
         except Exception as e:
-            logger.warning(f"[Stream-Mapparr] Probe read interrupted for {url}: {type(e).__name__}: {e}")
+            logger.warning(f"[Stream-Mapparr] Probe read interrupted for stream {stream_id}: {_exc_label(e)}")
         finally:
             try:
                 resp.close()
@@ -5688,7 +5723,7 @@ class Plugin:
         # rank the source as "insufficient" against any nominal bitrate.
         if bytes_read < 64 * 1024 and elapsed < 1.0:
             logger.warning(
-                f"[Stream-Mapparr] Probe yielded only {bytes_read} bytes in {elapsed:.2f}s for {url} "
+                f"[Stream-Mapparr] Probe yielded only {bytes_read} bytes in {elapsed:.2f}s for stream {stream_id} "
                 f"(likely HLS playlist or redirect — not a sustained TS read)"
             )
             return None, edge_host
@@ -5858,7 +5893,7 @@ class Plugin:
                     .values_list('id', 'stream_stats')
                 )
         except Exception as e:
-            logger.warning(f"[Stream-Mapparr] Error loading stream health metadata: {e}, including all streams")
+            logger.warning(f"[Stream-Mapparr] Error loading stream health metadata: {_exc_label(e)}, including all streams")
             return streams
 
         working_streams = []
@@ -5984,10 +6019,10 @@ class Plugin:
                 time.sleep(check_interval)
                 
             except json.JSONDecodeError as e:
-                logger.warning(f"[Stream-Mapparr] Failed to parse IPTV Checker progress file: {e} - proceeding anyway")
+                logger.warning(f"[Stream-Mapparr] Failed to parse IPTV Checker progress file: {_exc_label(e)} - proceeding anyway")
                 return True
             except Exception as e:
-                logger.error(f"[Stream-Mapparr] Error checking IPTV Checker status: {e} - proceeding anyway")
+                logger.error(f"[Stream-Mapparr] Error checking IPTV Checker status: {_exc_label(e)} - proceeding anyway")
                 return True
 
     def _deduplicate_streams(self, streams, allow_same_name_streams=False):
@@ -6112,13 +6147,13 @@ class Plugin:
                     logger.debug(f"[Stream-Mapparr] Loaded {len(channels_list)} channels from {db_label}")
 
                 except Exception as e:
-                    logger.error(f"[Stream-Mapparr] Error loading {channel_file}: {e}")
+                    logger.error(f"[Stream-Mapparr] Error loading {channel_file}: {_exc_label(e)}")
 
             db_names = [db_info['label'] for db_info in enabled_databases]
             logger.info(f"[Stream-Mapparr] Loaded total of {len(channels_data)} channels from {len(enabled_databases)} enabled database(s): {', '.join(db_names)}")
 
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] Error loading channel data files: {e}")
+            logger.error(f"[Stream-Mapparr] Error loading channel data files: {_exc_label(e)}")
 
         return channels_data
 
@@ -6348,9 +6383,7 @@ class Plugin:
             return callsign_db
 
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] Error building US callsign database: {e}")
-            import traceback
-            logger.error(traceback.format_exc())
+            self._log_exception(logger, "Error building US callsign database", e)
             return {}
 
     def _extract_us_callsign(self, channel_name):
@@ -7031,7 +7064,7 @@ class Plugin:
                 _persisted_state = self._persist_progress(action_id, status, progress, message)
             except Exception as e:
                 _persisted_state = None
-                LOGGER.debug(f"[Stream-Mapparr] progress persist failed: {e}")
+                LOGGER.debug(f"[Stream-Mapparr] progress persist failed: {_exc_label(e)}")
 
             self._report_task_progress(context, action_id, progress, message)
 
@@ -7053,7 +7086,7 @@ class Plugin:
                     self._save_last_results(action_id, 'success' if is_success else 'error',
                                             message, details, duration)
                 except Exception as e:
-                    LOGGER.debug(f"[Stream-Mapparr] last-results persist failed: {e}")
+                    LOGGER.debug(f"[Stream-Mapparr] last-results persist failed: {_exc_label(e)}")
 
             notification_data = {
                 'type': 'notification',
@@ -7072,7 +7105,7 @@ class Plugin:
             LOGGER.debug(f"[Stream-Mapparr] Sending WebSocket notification: {notification_data}")
             send_websocket_update('updates', 'update', notification_data)
         except Exception as e:
-            LOGGER.warning(f"[Stream-Mapparr] Failed to send notification: {e}")
+            LOGGER.warning(f"[Stream-Mapparr] Failed to send notification: {_exc_label(e)}")
 
     # Internal sub-steps that must NOT surface as their own "operation" in the
     # progress/last-results state (e.g. load_process_channels is called inside
@@ -7089,7 +7122,7 @@ class Plugin:
                 json.dump(data, f, default=str)
             os.replace(tmp, path)
         except Exception as e:
-            LOGGER.warning(f"[Stream-Mapparr] Failed to write {path}: {e}")
+            LOGGER.warning(f"[Stream-Mapparr] Failed to write {path}: {_exc_label(e)}")
             try:
                 os.remove(tmp)
             except OSError:
@@ -7103,7 +7136,7 @@ class Plugin:
         except FileNotFoundError:
             return None
         except (json.JSONDecodeError, ValueError) as e:
-            LOGGER.warning(f"[Stream-Mapparr] Corrupt JSON {path}: {e}")
+            LOGGER.warning(f"[Stream-Mapparr] Corrupt JSON {path}: {_exc_label(e)}")
             return None
 
     def _save_progress_state(self, state):
@@ -7132,7 +7165,7 @@ class Plugin:
                 "type": "plugin", "plugin": self.name, "message": message,
             })
         except Exception as e:
-            LOGGER.debug(f"[Stream-Mapparr] live toast failed: {e}")
+            LOGGER.debug(f"[Stream-Mapparr] live toast failed: {_exc_label(e)}")
 
     def _persist_progress(self, action_id, status, progress, message):
         """Record the running/completed state to disk and emit a rate-limited live
@@ -7347,7 +7380,7 @@ class Plugin:
                     fh.write("\n".join(msg_parts) + "\n")
             except Exception as write_error:
                 logger.warning(
-                    f"[Stream-Mapparr] Could not write the regex rule test: {write_error}")
+                    f"[Stream-Mapparr] Could not write the regex rule test: {_exc_label(write_error)}")
                 path = None
 
             result = {"status": "success", "message": self._fit_toast(msg_parts)}
@@ -7355,8 +7388,8 @@ class Plugin:
                 result["file"] = path
             return result
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] test_regex_rules failed: {e}")
-            return {"status": "error", "message": f"Test failed: {e}"}
+            logger.error(f"[Stream-Mapparr] test_regex_rules failed: {_exc_label(e)}")
+            return {"status": "error", "message": f"Test failed: {_exc_label(e)}"}
 
     def _check_operation_lock(self, logger):
         """
@@ -7413,7 +7446,7 @@ class Plugin:
                     'age_minutes': age_minutes
                 }
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] Error reading lock file: {e}")
+            logger.error(f"[Stream-Mapparr] Error reading lock file: {_exc_label(e)}")
             # If lock file is corrupt, remove it
             try:
                 os.remove(lock_file)
@@ -7458,7 +7491,7 @@ class Plugin:
             logger.info(f"[Stream-Mapparr] Lock acquired for {action_name}")
             return True
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] Failed to acquire lock: {e}")
+            logger.error(f"[Stream-Mapparr] Failed to acquire lock: {_exc_label(e)}")
             return False
 
     def _release_operation_lock(self, logger):
@@ -7469,7 +7502,7 @@ class Plugin:
                     os.remove(path)
                     logger.debug("[Stream-Mapparr] Lock released")
             except Exception as e:
-                logger.warning(f"[Stream-Mapparr] Failed to release lock: {e}")
+                logger.warning(f"[Stream-Mapparr] Failed to release lock: {_exc_label(e)}")
 
     def _get_channel_info_from_json(self, channel_name, channels_data, logger):
         """Find channel info from channels.json by matching channel name."""
@@ -7604,10 +7637,10 @@ class Plugin:
                 "message": "Settings saved! Use 'Update Schedule' to apply schedule changes."
             }
         except Exception as e:
-            LOGGER.error(f"[Stream-Mapparr] Error saving settings: {e}", exc_info=True)
+            self._log_exception(LOGGER, "Error saving settings", e)
             return {
                 "success": False,
-                "message": f"Error: {str(e)}"
+                "message": f"Error: {_exc_label(e)}"
             }
 
     @staticmethod
@@ -7799,7 +7832,7 @@ class Plugin:
         try:
             reporter(max(0, min(100, int(progress or 0))), message)
         except Exception as exc:
-            LOGGER.debug(f"[Stream-Mapparr] task progress report failed: {exc}")
+            LOGGER.debug(f"[Stream-Mapparr] task progress report failed: {_exc_label(exc)}")
 
     def _display_eta_seconds(self, dispatch_eta):
         """The estimate to SHOW the operator, from the one that gated dispatch.
@@ -7911,7 +7944,7 @@ class Plugin:
                 self._observed_rate(PluginConfig.RUN_TIMING_FILE))
             return estimate_run_seconds(len(seen), streams, rate=rate)
         except Exception as e:
-            logger.debug(f"[Stream-Mapparr] Could not estimate ETA: {e}")
+            logger.debug(f"[Stream-Mapparr] Could not estimate ETA: {_exc_label(e)}")
             return None
 
     def run(self, action, settings, context=None):
@@ -8048,10 +8081,8 @@ class Plugin:
                             lock_acquired = True
                         return _execute_with_progress()
                     except Exception as e:
-                        logger.error(f"[Stream-Mapparr] Operation failed: {e}")
-                        import traceback
-                        logger.error(traceback.format_exc())
-                        msg = f'Error: {e}'
+                        self._log_exception(logger, "Operation failed", e)
+                        msg = f'Error: {_exc_label(e)}'
                         self._send_progress_update(action, 'error', 0, msg, context)
                         return {'status': 'error', 'message': msg}
                     finally:
@@ -8071,10 +8102,8 @@ class Plugin:
                             lock_acquired = True
                         _execute_with_progress()
                     except Exception as e:
-                        logger.error(f"[Stream-Mapparr] Operation failed: {str(e)}")
-                        import traceback
-                        logger.error(traceback.format_exc())
-                        self._send_progress_update(action, 'error', 0, f'Error: {e}', context)
+                        self._log_exception(logger, "Operation failed", e)
+                        self._send_progress_update(action, 'error', 0, f'Error: {_exc_label(e)}', context)
                     finally:
                         if lock_acquired:
                             self._release_operation_lock(logger)
@@ -8099,10 +8128,8 @@ class Plugin:
                 return {"status": "error", "message": f"Unknown action: {action}"}
 
         except Exception as e:
-            LOGGER.error(f"[Stream-Mapparr] Error in plugin run: {str(e)}")
-            import traceback
-            LOGGER.error(traceback.format_exc())
-            return {"status": "error", "message": str(e)}
+            self._log_exception(LOGGER, "Error in plugin run", e)
+            return {"status": "error", "message": _exc_label(e)}
 
     def _validate_plugin_settings(self, settings, logger):
         """Helper method to validate plugin settings."""
@@ -8122,7 +8149,8 @@ class Plugin:
                     f"{stream_count} streams, {profile_count} profiles)"
                 )
             except Exception as e:
-                validation_results.append(f"❌ DB error: {str(e)[:50]}")
+                self._log_exception(logger, "Database check failed", e)
+                validation_results.append(f"❌ DB error: {_exc_label(e)}")
                 has_errors = True
                 return has_errors, validation_results
 
@@ -8240,7 +8268,7 @@ class Plugin:
                     if gap:
                         validation_results.append(f"⚠ Email report: {gap}")
             except Exception as notify_err:
-                logger.debug(f"[Stream-Mapparr] Could not read notification health: {notify_err}")
+                logger.debug(f"[Stream-Mapparr] Could not read notification health: {_exc_label(notify_err)}")
 
             # 4. Validate timezone is not empty (sourced from Dispatcharr's global setting)
             logger.debug("[Stream-Mapparr] Validating timezone...")
@@ -8292,10 +8320,8 @@ class Plugin:
             return has_errors, validation_results
 
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] Error validating settings: {str(e)}")
-            import traceback
-            logger.error(f"Traceback: {traceback.format_exc()}")
-            validation_results.append(f"❌ Validation error: {str(e)}")
+            self._log_exception(logger, "Error validating settings", e)
+            validation_results.append(f"❌ Validation error: {_exc_label(e)}")
             has_errors = True
             return has_errors, validation_results
 
@@ -8530,8 +8556,8 @@ class Plugin:
             return {"status": "success", "message": success_msg}
 
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] Error loading channels: {str(e)}")
-            return {"status": "error", "message": f"Error loading channels: {str(e)}"}
+            self._log_exception(logger, "Error loading channels", e)
+            return {"status": "error", "message": f"Error loading channels: {_exc_label(e)}"}
 
     def _m3u_name_map(self, logger):
         """Map m3u_account id -> source name, for tagging CSV stream names.
@@ -8547,7 +8573,7 @@ class Plugin:
                 if aid is not None:
                     name_map[aid] = acct.get('name') or f"m3u-{aid}"
         except Exception as e:
-            LOGGER.debug(f"[Stream-Mapparr] Could not build M3U name map: {e}")
+            LOGGER.debug(f"[Stream-Mapparr] Could not build M3U name map: {_exc_label(e)}")
         return name_map
 
     @staticmethod
@@ -8712,7 +8738,7 @@ class Plugin:
                 LOGGER.info(f"[Stream-Mapparr] Deleted CSV export older than "
                             f"{retention_days} day(s): {name}")
             except OSError as exc:
-                LOGGER.warning(f"[Stream-Mapparr] Could not delete old CSV export {name}: {exc}")
+                LOGGER.warning(f"[Stream-Mapparr] Could not delete old CSV export {name}: {_exc_label(exc)}")
         return removed
 
     def _generate_csv_header_comment(self, settings, processed_data, action_name="Unknown", is_scheduled=False, total_visible_channels=None, total_matched_streams=None, low_match_channels=None, threshold_data=None, trigger=None):
@@ -8833,7 +8859,7 @@ class Plugin:
                 if enabled_set is None or db_info['id'] in enabled_set:
                     enabled_dbs.append(db_info['label'])
         except Exception as e:
-            LOGGER.warning(f"[Stream-Mapparr] Could not determine enabled databases: {e}")
+            LOGGER.warning(f"[Stream-Mapparr] Could not determine enabled databases: {_exc_label(e)}")
         
         header_lines.append(f"# Enabled Databases: {', '.join(enabled_dbs) if enabled_dbs else '(none)'}")
         
@@ -9354,8 +9380,8 @@ class Plugin:
             return {"status": "success", "message": message}
 
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] Error previewing changes: {str(e)}")
-            return {"status": "error", "message": f"Error previewing changes: {str(e)}"}
+            self._log_exception(logger, "Error previewing changes", e)
+            return {"status": "error", "message": f"Error previewing changes: {_exc_label(e)}"}
 
     def on_m3u_refresh_action(self, settings_arg, logger, context):
         """Dispatcharr m3u_refresh connect-event handler (opt-in auto Match & Assign).
@@ -9497,7 +9523,7 @@ class Plugin:
                 bridge = self._notify_bridge()
                 bridge.write_scheduled_run_ts(PluginConfig.SCHEDULED_RUN_FILE, time.time())
             except Exception as stamp_err:
-                logger.debug(f"[Stream-Mapparr] Could not record the scheduled run timestamp: {stamp_err}")
+                logger.debug(f"[Stream-Mapparr] Could not record the scheduled run timestamp: {_exc_label(stamp_err)}")
 
         logger.info("[Stream-Mapparr] Scheduled run completed successfully")
         return {"status": "success"}
@@ -9514,7 +9540,7 @@ class Plugin:
                                              message, trigger=trigger):
                 logger.info("[Stream-Mapparr] Sent the scheduled-run failure notification to Newsflasharr")
         except Exception as e:
-            logger.debug(f"[Stream-Mapparr] Could not send the scheduled-run failure notification: {e}")
+            logger.debug(f"[Stream-Mapparr] Could not send the scheduled-run failure notification: {_exc_label(e)}")
 
     def _iptv_checker_is_running(self, logger):
         """True only when the IPTV Checker progress file says a check is running.
@@ -9567,9 +9593,7 @@ class Plugin:
             logger.info(f"[Stream-Mapparr] [{trigger}] scan finished (streams checked: {checked}); running the scheduled steps")
             return self._run_scheduled_sequence(real_settings, logger, trigger=trigger)
         except Exception as exc:
-            logger.error(f"[Stream-Mapparr] [{trigger}] run failed: {exc}")
-            import traceback
-            logger.error(f"[Stream-Mapparr] Traceback: {traceback.format_exc()}")
+            self._log_exception(logger, f"[{trigger}] run failed", exc)
             return None
         finally:
             self._release_operation_lock(logger)
@@ -9795,7 +9819,7 @@ class Plugin:
                                 f"(ID: {channel_id}); leaving existing streams untouched."
                             )
                     except Exception as e:
-                        logger.error(f"[Stream-Mapparr] Failed to update channel '{channel['name']}': {e}")
+                        logger.error(f"[Stream-Mapparr] Failed to update channel '{channel['name']}': {_exc_label(e)}")
                 
                 # Update progress tracker (automatically sends updates every minute with ETA)
                 progress_tracker.update(items_processed=1)
@@ -9874,7 +9898,7 @@ class Plugin:
                         settings, logger, report_channels, account_names,
                         is_scheduled=is_scheduled)
             except Exception as report_err:
-                logger.warning(f"[Stream-Mapparr] Report step suppressed: {report_err}")
+                logger.warning(f"[Stream-Mapparr] Report step suppressed: {_exc_label(report_err)}")
 
             # CSV Export - create if dry run OR if setting is enabled
             create_csv = settings.get('enable_scheduled_csv_export', PluginConfig.DEFAULT_ENABLE_CSV_EXPORT)
@@ -9940,7 +9964,7 @@ class Plugin:
                     csv_created = filepath
                     self._prune_exports_after_write(settings, filepath)
                 except Exception as e:
-                    logger.error(f"[Stream-Mapparr] Failed to create CSV export: {e}")
+                    logger.error(f"[Stream-Mapparr] Failed to create CSV export: {_exc_label(e)}")
                     csv_created = None
             else:
                 csv_created = None
@@ -9993,8 +10017,8 @@ class Plugin:
             return {"status": "success", "message": success_msg}
 
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] Error adding streams: {str(e)}")
-            return {"status": "error", "message": f"Error adding streams: {str(e)}"}
+            self._log_exception(logger, "Error adding streams", e)
+            return {"status": "error", "message": f"Error adding streams: {_exc_label(e)}"}
         finally:
             self._record_streams_matched(
                 "add_streams_to_channels", channels_updated,
@@ -10286,7 +10310,7 @@ class Plugin:
                 self._prune_exports_after_write(settings, csv_filepath)
                 
             except Exception as csv_error:
-                logger.error(f"[Stream-Mapparr] Error creating CSV: {str(csv_error)}")
+                logger.error(f"[Stream-Mapparr] Error creating CSV: {_exc_label(csv_error)}")
             
             # If dry run, stop here
             if dry_run:
@@ -10330,7 +10354,7 @@ class Plugin:
                     success_count += 1
                     
                 except Exception as e:
-                    logger.error(f"[Stream-Mapparr] Error assigning streams to channel {channel_data['channel_name']}: {e}")
+                    logger.error(f"[Stream-Mapparr] Error assigning streams to channel {channel_data['channel_name']}: {_exc_label(e)}")
                     error_count += 1
             
             logger.info("✅ [Stream-Mapparr] US OTA MATCHING COMPLETED")
@@ -10357,10 +10381,8 @@ class Plugin:
             return {"status": "success", "message": msg}
             
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] Error in US OTA matching: {str(e)}")
-            import traceback
-            logger.error(traceback.format_exc())
-            return {"status": "error", "message": f"Error in US OTA matching: {str(e)}"}
+            self._log_exception(logger, "Error in US OTA matching", e)
+            return {"status": "error", "message": f"Error in US OTA matching: {_exc_label(e)}"}
         finally:
             self._record_streams_matched(
                 "match_us_ota_only", success_count,
@@ -10438,7 +10460,7 @@ class Plugin:
                 'id', 'name', 'server_group_id', 'is_active', 'server_url'))
         except Exception as e:
             return {"status": "error",
-                    "message": f"Could not read M3U accounts or their server groups: {e}"}
+                    "message": f"Could not read M3U accounts or their server groups: {_exc_label(e)}"}
         accounts = {
             r['id']: {"name": r['name'], "group_id": r['server_group_id'],
                       "active": bool(r['is_active']), "host": mirror_backups.host_key(r['server_url'])}
@@ -10494,9 +10516,9 @@ class Plugin:
                 if not os.path.isfile(snapshot_path):
                     raise OSError(f"{snapshot_path} was not written")
             except Exception as e:
-                logger.error(f"[Stream-Mapparr] Could not save the channel snapshot, nothing written: {e}")
+                logger.error(f"[Stream-Mapparr] Could not save the channel snapshot, nothing written: {_exc_label(e)}")
                 return {"status": "error",
-                        "message": f"Could not save the channel snapshot, so nothing was changed: {e}"}
+                        "message": f"Could not save the channel snapshot, so nothing was changed: {_exc_label(e)}"}
             logger.info(f"[Stream-Mapparr] Previous stream order of {len(plan)} channel(s) saved to {snapshot_path}")
 
             for entry in plan:
@@ -10597,7 +10619,7 @@ class Plugin:
                 fh.write("\n".join(lines) + "\n")
             return path
         except Exception as e:
-            logger.warning(f"[Stream-Mapparr] Could not write the mirror backup readout: {e}")
+            logger.warning(f"[Stream-Mapparr] Could not write the mirror backup readout: {_exc_label(e)}")
             return None
 
     @staticmethod
@@ -10640,7 +10662,7 @@ class Plugin:
             except Exception as e:
                 logger.warning(
                     f"[Stream-Mapparr] Could not read the custom streams of channel {channel_id}, "
-                    f"so none are kept: {e}")
+                    f"so none are kept: {_exc_label(e)}")
                 custom_tail = []
 
         with transaction.atomic():
@@ -10687,7 +10709,7 @@ class Plugin:
             return True
         except Exception as e:
             logger.warning(
-                f"[Stream-Mapparr] Could not recompute the catch-up flags of channel(s) {ids}: {e}")
+                f"[Stream-Mapparr] Could not recompute the catch-up flags of channel(s) {ids}: {_exc_label(e)}")
             return False
 
     def _apply_sorted_order(self, channel_id, expected_ids, new_ids, logger):
@@ -10864,7 +10886,7 @@ class Plugin:
                     if m3u_priorities["names"]:
                         logger.info(f"[Stream-Mapparr] M3U priority order: {', '.join([f'{name} (priority {idx})' for idx, name in enumerate(m3u_priorities['names'])])}")
                 except Exception as e:
-                    logger.warning(f"[Stream-Mapparr] Could not fetch M3U sources for prioritization: {e}")
+                    logger.warning(f"[Stream-Mapparr] Could not fetch M3U sources for prioritization: {_exc_label(e)}")
             
             # Get channels with multiple streams using Django ORM
             channels_with_multiple_streams = []
@@ -11088,7 +11110,7 @@ class Plugin:
                     csv_created = filepath
                     self._prune_exports_after_write(settings, filepath)
                 except Exception as e:
-                    logger.error(f"[Stream-Mapparr] Failed to create CSV export: {e}")
+                    logger.error(f"[Stream-Mapparr] Failed to create CSV export: {_exc_label(e)}")
             
             # Single-line message suitable for the Mantine notification.
             if dry_run:
@@ -11110,10 +11132,8 @@ class Plugin:
             return {"status": "success", "message": message}
             
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] Error in sort_streams_action: {str(e)}")
-            import traceback
-            logger.error(f"Traceback: {traceback.format_exc()}")
-            return {"status": "error", "message": f"Error sorting streams: {str(e)}"}
+            self._log_exception(logger, "Error in sort_streams_action", e)
+            return {"status": "error", "message": f"Error sorting streams: {_exc_label(e)}"}
 
     def manage_channel_visibility_action(self, settings, logger, context=None):
         """Disable all channels, then enable only channels with 1 or more streams."""
@@ -11213,10 +11233,8 @@ class Plugin:
             return {"status": "success", "message": success_msg}
 
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] Error managing visibility: {str(e)}")
-            import traceback
-            logger.error(traceback.format_exc())
-            return {"status": "error", "message": f"Error: {str(e)}"}
+            self._log_exception(logger, "Error managing visibility", e)
+            return {"status": "error", "message": f"Error: {_exc_label(e)}"}
 
     def probe_throughput_action(self, settings, logger, context=None):
         """Measure sustained throughput for streams currently assigned to channels in
@@ -11371,7 +11389,8 @@ class Plugin:
                 last_probe_started = time.time()
                 logger.debug(f"[Stream-Mapparr] Probing stream {stream['id']} (account={acct_id})")
                 mbps, edge = self._probe_stream_throughput(
-                    url, duration_s, ua_by_account.get(acct_id), logger
+                    url, duration_s, ua_by_account.get(acct_id), logger,
+                    stream_id=stream['id']
                 )
                 next_eligible[acct_id] = time.time() + account_delay
 
@@ -11412,10 +11431,8 @@ class Plugin:
                            f"Cache TTL {ttl_minutes}m.",
             }
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] Throughput probe failed: {e}")
-            import traceback
-            logger.error(traceback.format_exc())
-            return {"status": "error", "message": f"Error: {e}"}
+            self._log_exception(logger, "Throughput probe failed", e)
+            return {"status": "error", "message": f"Error: {_exc_label(e)}"}
 
     def clear_csv_exports_action(self, settings, logger):
         """Delete all CSV export files created by this plugin"""
@@ -11434,7 +11451,7 @@ class Plugin:
 
             return {"status": "success", "message": f"Deleted {deleted_count} CSV files."}
         except Exception as e:
-            return {"status": "error", "message": f"Error clearing CSV exports: {e}"}
+            return {"status": "error", "message": f"Error clearing CSV exports: {_exc_label(e)}"}
 
     def clear_operation_lock_action(self, settings, logger):
         """Manually clear the operation lock file"""
@@ -11468,5 +11485,5 @@ class Plugin:
                 "message": f"✅ Operation lock cleared.\n\nRemoved lock for: {lock_info}\n\nYou can now run operations normally."
             }
         except Exception as e:
-            logger.error(f"[Stream-Mapparr] Error clearing operation lock: {e}")
-            return {"status": "error", "message": f"Error clearing lock: {e}"}
+            logger.error(f"[Stream-Mapparr] Error clearing operation lock: {_exc_label(e)}")
+            return {"status": "error", "message": f"Error clearing lock: {_exc_label(e)}"}

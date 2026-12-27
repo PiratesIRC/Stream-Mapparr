@@ -381,7 +381,8 @@ def test_the_action_reports_an_unreadable_stream_list_as_an_error(
     monkeypatch.setattr(P, "_get_all_streams", _boom, raising=False)
     result = plugin.scan_placeholder_names_action({}, _Logger())
     assert result["status"] == "error"
-    assert "database is down" in result["error"]
+    assert "RuntimeError" in result["error"]
+    assert "database is down" not in result["error"]
 
 
 def test_the_action_message_fits_a_toast(plugin_module, tmp_path, monkeypatch):

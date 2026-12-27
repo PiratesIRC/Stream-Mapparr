@@ -235,7 +235,7 @@ def emit_reports(notify_fn, settings, written, *, is_scheduled):
             # into the two-email behaviour this replaced.
             break
     except Exception as e:
-        result["skipped_reason"] = f"the emit path raised and was contained: {e}"
+        result["skipped_reason"] = f"the emit path raised and was contained: {type(e).__name__}"
     return result
 
 

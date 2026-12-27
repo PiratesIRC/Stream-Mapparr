@@ -46,7 +46,7 @@ def test_an_immediate_action_that_raises_becomes_an_error_result(plugin, monkeyp
         raise RuntimeError("kaboom")
 
     monkeypatch.setattr(plugin, "view_last_results_action", boom)
-    assert plugin.run("view_last_results", {"x": 1}, None) == {"status": "error", "message": "kaboom"}
+    assert plugin.run("view_last_results", {"x": 1}, None) == {"status": "error", "message": "RuntimeError"}
 
 
 def _stub_run_in_request(plugin, monkeypatch, handler):

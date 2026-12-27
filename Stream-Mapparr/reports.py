@@ -463,5 +463,5 @@ def write_report(model, report_dir, now):
         _prune(report_dir, ".html")
         _prune(report_dir, ".csv")
     except Exception as e:
-        result["error"] = f"could not write the report: {e}"
+        result["error"] = f"could not write the report: {type(e).__name__}"
     return result

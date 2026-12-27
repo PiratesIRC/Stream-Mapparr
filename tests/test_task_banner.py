@@ -115,7 +115,8 @@ def test_inside_a_task_an_error_result_reaches_dispatcharr(plugin, in_celery_tas
     monkeypatch.setattr(plugin, "sort_streams_action", boom)
     result = plugin.run("sort_streams", {}, {})
     assert result["status"] == "error"
-    assert "kaboom" in result["message"]
+    assert "RuntimeError" in result["message"]
+    assert "kaboom" not in result["message"]
 
 
 def test_outside_a_task_the_background_thread_path_is_kept(plugin, plugin_module, monkeypatch):

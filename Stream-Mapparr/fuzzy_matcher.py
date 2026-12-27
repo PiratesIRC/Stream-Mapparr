@@ -313,7 +313,7 @@ class FuzzyMatcher(FuzzyMatcherCore):
                 self.logger.info(f"Loaded from {os.path.basename(channel_file)}: {file_broadcast} broadcast, {file_premium} premium channels")
                 
             except Exception as e:
-                self.logger.error(f"Error loading {channel_file}: {e}")
+                self.logger.error(f"Error loading {channel_file}: {type(e).__name__}")
         
         self.logger.info(f"Total channels loaded: {total_broadcast} broadcast, {total_premium} premium")
         self._load_broadcast_stations()
@@ -348,7 +348,7 @@ class FuzzyMatcher(FuzzyMatcherCore):
             with open(stations_path, 'r', encoding='utf-8') as f:
                 stations = json.load(f)
         except Exception as e:
-            self.logger.error(f"Error loading networks.json: {e}")
+            self.logger.error(f"Error loading networks.json: {type(e).__name__}")
             return 0
 
         loaded = 0
@@ -451,7 +451,7 @@ class FuzzyMatcher(FuzzyMatcherCore):
                 self.logger.info(f"Loaded from {os.path.basename(channel_file)}: {file_broadcast} broadcast, {file_premium} premium channels")
 
             except Exception as e:
-                self.logger.error(f"Error loading {channel_file}: {e}")
+                self.logger.error(f"Error loading {channel_file}: {type(e).__name__}")
 
         self.logger.info(f"Total channels loaded: {total_broadcast} broadcast, {total_premium} premium")
         self._load_broadcast_stations()

@@ -152,7 +152,8 @@ def test_rollup_that_raises_warns_and_does_not_raise(plugin_module, monkeypatch)
     monkeypatch.setitem(sys.modules, "apps.channels.utils", utils)
     log = MagicMock()
     assert _plugin(plugin_module)._rollup_catchup([5], log) is False
-    assert "db gone" in str(log.warning.call_args)
+    assert "RuntimeError" in str(log.warning.call_args)
+    assert "db gone" not in str(log.warning.call_args)
 
 
 def test_rollup_with_no_channels_does_nothing(plugin_module, rollup):
