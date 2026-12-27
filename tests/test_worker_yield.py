@@ -30,6 +30,8 @@ HOT_LOOPS = [
     ("sort_streams_action", "channels_with_multiple_streams"),
     # One ORM write per channel; on a first run that can be every channel.
     ("fill_mirror_backups_action", "plan"),
+    # Up to about 30,000 streams, 10,000 per pass (17.5 ms measured 2026-12-27).
+    ("_rank_facts", "range(0, len(ids), chunk)"),
 ]
 
 

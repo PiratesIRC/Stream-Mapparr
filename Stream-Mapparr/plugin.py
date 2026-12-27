@@ -363,6 +363,8 @@ class PluginConfig:
     DEFAULT_CUSTOM_ALIASES = ""                 # Empty = built-in aliases only
     DEFAULT_STREAM_NAME_REGEX_RULES = ""        # Empty = feature disabled
     DEFAULT_PRIORITIZE_QUALITY = False          # When true, sort quality before M3U source priority
+    DEFAULT_RANK_DEAD_STREAMS_LAST = False      # When true, streams IPTV Checker found dead go last (issue 77)
+    DEFAULT_PREFER_CATCHUP_STREAMS = False      # When true, streams with catch-up go ahead of quality and source
 
     # === NEWSFLASHARR NOTIFICATIONS ===
     # DEFAULT_NOTIFY_ENABLED must stay False. It is an integration-template
@@ -574,6 +576,7 @@ class PluginConfig:
     # spreadsheets and the report is emailed, and neither is a safe place for a
     # character that may not survive an encoding round trip.
     CONTENT_STARVED_LABEL = "placeholder"
+    DEAD_LABEL = "dead"                        # Sort export, only when Rank Dead Streams Last is on
 
     # Nominal bitrate (Mbps) heuristics keyed by (height_bucket, fps_band).
     # These are coarse — only used to decide if a measured throughput is "enough".
@@ -1310,6 +1313,20 @@ class Plugin:
                 "type": "boolean",
                 "default": PluginConfig.DEFAULT_PRIORITIZE_QUALITY,
                 "help_text": "When enabled, alternate streams will be sorted by quality first and then by M3U source priority. When disabled, M3U source priority is applied before quality.",
+            },
+            {
+                "id": "rank_dead_streams_last",
+                "label": "🩺 Rank Dead Streams Last",
+                "type": "boolean",
+                "default": PluginConfig.DEFAULT_RANK_DEAD_STREAMS_LAST,
+                "help_text": "When enabled, streams IPTV Checker found dead, black or frozen are placed after every other stream of the channel, even when the working one is from another country. Nothing is removed, and a stream that was never tested is not treated as dead. A stream that recovers moves back up after IPTV Checker tests it again. Requires IPTV Checker.",
+            },
+            {
+                "id": "prefer_catchup_streams",
+                "label": "⏪ Prefer Catch-up Streams",
+                "type": "boolean",
+                "default": PluginConfig.DEFAULT_PREFER_CATCHUP_STREAMS,
+                "help_text": "When enabled, streams with catch-up are placed ahead of quality and M3U source priority. The first stream is also the one that plays live, so a lower quality stream with catch-up can become the live picture. The same-country and East/West rules still come first, and a dead or placeholder stream gets no preference. Dispatcharr's archive playback finds a catch-up stream anywhere in the channel's list, so this is only needed when you want it first.",
             },
             {
                 "id": "allow_same_name_streams",
@@ -5395,9 +5412,8 @@ class Plugin:
     @staticmethod
     def _resolve_demote_content_starved(settings):
         """Whether to demote content starved streams, from the LIVE settings dict."""
-        if settings is None or 'demote_content_starved' not in settings:
-            return PluginConfig.DEFAULT_DEMOTE_CONTENT_STARVED
-        return bool(settings.get('demote_content_starved'))
+        return _coerce_bool((settings or {}).get('demote_content_starved'),
+                            PluginConfig.DEFAULT_DEMOTE_CONTENT_STARVED)
 
     @staticmethod
     def _is_content_starved(stream, floor_kbps):
@@ -5461,7 +5477,7 @@ class Plugin:
         return (abs(audio - PluginConfig.PLACEHOLDER_AUDIO_KBPS)
                 <= PluginConfig.PLACEHOLDER_AUDIO_TOLERANCE_KBPS)
 
-    def _stream_tier_label(self, stream, cache, margin):
+    def _stream_tier_label(self, stream, cache, margin, facts=None):
         """The per-stream label written into the CSV export's `tiers` column.
 
         A stream proven to carry too little video for the resolution it claims
@@ -5473,8 +5489,11 @@ class Plugin:
         The placeholder label is only ever shown when the demotion setting is
         on. With the setting off nothing was moved, so describing a stream as a
         placeholder in the export would be reporting an action that did not
-        happen.
+        happen. The dead label follows the same rule: `facts` is what
+        _rank_facts returned, and it is only used with Rank Dead Streams Last on.
         """
+        if facts and facts['dead_last'] and stream.get('id') in facts['dead']:
+            return PluginConfig.DEAD_LABEL
         if getattr(self, '_content_starved_enabled',
                    PluginConfig.DEFAULT_DEMOTE_CONTENT_STARVED):
             floor = getattr(self, '_content_starved_floor_kbps',
@@ -5751,6 +5770,64 @@ class Plugin:
                     return res_w == 0 or res_h == 0
 
         return False
+
+    def _rank_facts(self, streams, settings, logger):
+        """What Rank Dead Streams Last and Prefer Catch-up Streams need to know.
+
+        Read from the database because matching loads no stats, and Sort's own
+        dicts turn an untested stream (None) into the same {} a dead one has.
+        Returns None, meaning change nothing, when both settings are off, when
+        there is nothing to rank, or when a read fails. A dead or placeholder
+        stream is left out of 'catchup', so it is never moved to the front.
+        """
+        settings = settings or {}
+        dead_last = self._get_bool_setting(
+            settings, 'rank_dead_streams_last', PluginConfig.DEFAULT_RANK_DEAD_STREAMS_LAST)
+        prefer_catchup = self._get_bool_setting(
+            settings, 'prefer_catchup_streams', PluginConfig.DEFAULT_PREFER_CATCHUP_STREAMS)
+        if not (dead_last or prefer_catchup) or not streams:
+            return None
+        if prefer_catchup and not hasattr(Stream, 'is_catchup'):
+            logger.warning("[Stream-Mapparr] This Dispatcharr does not record catch-up on streams, "
+                           "so Prefer Catch-up Streams has no effect")
+            prefer_catchup = False
+
+        fields = ('id', 'stream_stats') + (('is_catchup',) if prefer_catchup else ())
+        demote = self._resolve_demote_content_starved(settings)
+        floor = self._resolve_content_starved_floor(settings)
+        dead, catchup = set(), set()
+        ids = list(dict.fromkeys(s['id'] for s in streams))
+        chunk = PluginConfig.DEAD_FILTER_QUERY_CHUNK
+        try:
+            for start in range(0, len(ids), chunk):
+                for row in Stream.objects.filter(id__in=ids[start:start + chunk]).values_list(*fields):
+                    stream_id, stats = row[0], row[1]
+                    if self._stream_stats_says_dead(stats):
+                        dead.add(stream_id)
+                    elif prefer_catchup and row[2] and not (
+                            demote and self._is_content_starved({'stats': stats or {}}, floor)):
+                        catchup.add(stream_id)
+                self._cooperative_yield()
+        except Exception as e:
+            logger.warning("[Stream-Mapparr] Could not read stream health and catch-up "
+                           f"({type(e).__name__}); the stream order does not use them in this run")
+            return None
+        return {'dead_last': dead_last, 'prefer_catchup': prefer_catchup,
+                'dead': dead, 'catchup': catchup}
+
+    @staticmethod
+    def _catchup_first(streams, facts):
+        """Streams with catch-up first, each half in its old order. Same dict objects."""
+        if not facts or not facts['prefer_catchup']:
+            return streams
+        return sorted(streams, key=lambda s: s['id'] not in facts['catchup'])
+
+    @staticmethod
+    def _dead_last(streams, facts):
+        """Dead streams last, each half in its old order. Same dict objects."""
+        if not facts or not facts['dead_last']:
+            return streams
+        return sorted(streams, key=lambda s: s['id'] in facts['dead'])
 
     def _filter_working_streams(self, streams, logger):
         """
@@ -8706,6 +8783,8 @@ class Plugin:
             f"# Overwrite Streams: {_yes_no(settings.get('overwrite_streams'), PluginConfig.DEFAULT_OVERWRITE_STREAMS)} (Yes replaces a channel's whole stream list; No only adds)",
             f"# Keep Custom Streams Last: {_yes_no(settings.get('keep_custom_streams'), PluginConfig.DEFAULT_KEEP_CUSTOM_STREAMS)} (Yes keeps custom streams, such as a fallback stream, after the streams written)",
             f"# Prioritize Quality Before Source: {_yes_no(settings.get('prioritize_quality'), PluginConfig.DEFAULT_PRIORITIZE_QUALITY)}",
+            f"# Rank Dead Streams Last: {_yes_no(settings.get('rank_dead_streams_last'), PluginConfig.DEFAULT_RANK_DEAD_STREAMS_LAST)}",
+            f"# Prefer Catch-up Streams: {_yes_no(settings.get('prefer_catchup_streams'), PluginConfig.DEFAULT_PREFER_CATCHUP_STREAMS)}",
             f"# Bitrate Sort Step: {self._resolve_bitrate_sort_step(settings):.0f} kbps (0 means off)",
             f"# Bitrate Sort Tolerance: {self._resolve_bitrate_sort_tolerance(settings):.0f} percent (streams in different steps swap only when more than this far apart)",
             f"# Restrict Matching To Same Country: {_yes_no(processed_data.get('restrict_matching_to_country'), PluginConfig.DEFAULT_RESTRICT_MATCHING_TO_COUNTRY)}",
@@ -8989,6 +9068,10 @@ class Plugin:
             # channel_info_cache below.
             epg_title_cache = {}
             self._apply_epg_resolution_to_streams(streams, settings, logger, epg_title_cache)
+            # Ordered before matching too: matching keeps the first stream of a
+            # name and source, and that must be the working or catch-up copy.
+            rank_facts = self._rank_facts(streams, settings, logger)
+            streams = self._dead_last(self._catchup_first(streams, rank_facts), rank_facts)
             visible_channel_limit = processed_data.get('visible_channel_limit', 1)
             ignore_tags = processed_data.get('ignore_tags', [])
 
@@ -9079,6 +9162,8 @@ class Plugin:
                     epg_settings=epg_settings, epg_title_cache=epg_title_cache
                 )
 
+                matched_streams = self._catchup_first(matched_streams, rank_facts)
+
                 # Track group stats
                 group_stats[group_key] = {
                     'channel_count': len(group_channels),
@@ -9097,6 +9182,7 @@ class Plugin:
                                                    stream_country_memo=stream_country_memo,
                                                    channel_info_cache=channel_info_cache,
                                                    ignore_tags=ignore_tags))
+                    streams_for_channel = self._dead_last(streams_for_channel, rank_facts)
                     if keep_existing:
                         # Issue 55: Match and Assign leaves this channel alone,
                         # so the preview says so instead of listing streams.
@@ -9529,6 +9615,10 @@ class Plugin:
             # Per-run cache: see preview_changes_action for why this is needed.
             epg_title_cache = {}
             self._apply_epg_resolution_to_streams(streams, settings, logger, epg_title_cache)
+            # Ordered before matching too: matching keeps the first stream of a
+            # name and source, and that must be the working or catch-up copy.
+            rank_facts = self._rank_facts(streams, settings, logger)
+            streams = self._dead_last(self._catchup_first(streams, rank_facts), rank_facts)
             ignore_tags = processed_data.get('ignore_tags', [])
             visible_channel_limit = processed_data.get('visible_channel_limit', PluginConfig.DEFAULT_VISIBLE_CHANNEL_LIMIT)
             overwrite_streams = settings.get('overwrite_streams', PluginConfig.DEFAULT_OVERWRITE_STREAMS)
@@ -9626,6 +9716,8 @@ class Plugin:
                     epg_settings=epg_settings, epg_title_cache=epg_title_cache
                 )
 
+                matched_streams = self._catchup_first(matched_streams, rank_facts)
+
                 # Track group stats
                 group_stats[group_key] = {
                     'channel_count': len(group_channels),
@@ -9658,6 +9750,7 @@ class Plugin:
                                                    stream_country_memo=stream_country_memo,
                                                    channel_info_cache=channel_info_cache,
                                                    ignore_tags=ignore_tags))
+                    streams_for_channel = self._dead_last(streams_for_channel, rank_facts)
                     channel_streams_for_report[channel_id] = [] if keep_existing else streams_for_channel
                     if keep_existing:
                         # Issue 55: no matched stream belongs to this channel's
@@ -10050,6 +10143,10 @@ class Plugin:
                 working_streams = self._filter_working_streams(all_streams, logger)
                 logger.info(f"[Stream-Mapparr] {len(working_streams)} working streams (filtered out {len(all_streams) - len(working_streams)} dead)")
             
+            rank_facts = self._rank_facts(working_streams, settings, logger)
+            working_streams = self._dead_last(
+                self._catchup_first(working_streams, rank_facts), rank_facts)
+
             # Initialize fuzzy matcher (for callsign extraction) + alias map
             self._ensure_matcher_and_aliases(settings)
 
@@ -10113,6 +10210,8 @@ class Plugin:
                 # Sort streams by quality
                 sorted_streams = self._sort_streams_by_quality(matching_streams)
                 sorted_streams = self._deduplicate_streams(sorted_streams, allow_same_name_streams)
+                sorted_streams = self._dead_last(
+                    self._catchup_first(sorted_streams, rank_facts), rank_facts)
                 
                 # Add to matched channels list
                 matched_channels.append({
@@ -10833,6 +10932,8 @@ class Plugin:
             changes = []
             already_sorted_count = 0
             changed_meanwhile = 0
+            rank_facts = self._rank_facts(
+                [s for c in channels_with_multiple_streams for s in c['streams']], settings, logger)
 
             for channel in channels_with_multiple_streams:
                 self._cooperative_yield()
@@ -10853,12 +10954,16 @@ class Plugin:
                     provider_streams, custom_streams = self._split_custom_tail(streams)
                 else:
                     provider_streams, custom_streams = streams, []
-                sorted_streams = self._sort_streams_by_quality(provider_streams)
+                sorted_streams = self._catchup_first(
+                    self._sort_streams_by_quality(provider_streams), rank_facts)
                 same_country_ids = self._same_country_ids_for(
                     channel, sorted_streams, channels_data, logger, restrict_matching_to_country,
                     ignore_tags=_ig_tags)
                 sorted_streams = self._streams_for_channel(
-                    sorted_streams, channel_id, zone_routed, same_country_ids) + custom_streams
+                    sorted_streams, channel_id, zone_routed, same_country_ids)
+                # After the country and zone steps, or a dead same-country
+                # stream would stay ahead of a working one (issue 77).
+                sorted_streams = self._dead_last(sorted_streams, rank_facts) + custom_streams
 
                 # Check if order changed
                 original_ids = [s['id'] for s in streams]
@@ -10883,7 +10988,7 @@ class Plugin:
                         # issue 40: a stream demoted for carrying too little
                         # video reports as a placeholder here, so the export
                         # shows the reason next to the position.
-                        label = self._stream_tier_label(s, cache_for_csv, margin_for_csv)
+                        label = self._stream_tier_label(s, cache_for_csv, margin_for_csv, rank_facts)
                         entry = cache_for_csv.get(str(s.get('id'))) or {}
                         tiers.append(label)
                         if label == PluginConfig.CONTENT_STARVED_LABEL:
