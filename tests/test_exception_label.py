@@ -35,7 +35,7 @@ class OperationalError(Exception):
     (KeyError(SECRET), "KeyError"),
     (TypeError("top level must be a list"), "TypeError: top level must be a list"),
     (AttributeError("no attribute 'x'"), "AttributeError: no attribute 'x'"),
-    (urllib.error.URLError("http://user:pass@h.example/"), "URLError"),
+    (urllib.error.URLError(SECRET), "URLError"),
     (urllib.error.HTTPError("http://h.example/user/pass", 403, "no", {}, None), "HTTPError 403"),
 ])
 def test_the_label_keeps_only_text_that_cannot_hold_connection_details(
@@ -100,6 +100,16 @@ def test_no_exception_text_is_used_directly(name):
     assert _violations((PACKAGE / name).read_text(encoding="utf-8")) == []
 
 
+def _handler(line):
+    return f"""
+def f():
+    try:
+        pass
+    except Exception as e:
+        {line}
+"""
+
+
 @pytest.mark.parametrize("line", [
     'log.error(f"x {e}")', 'log.error(f"x {str(e)[:50]}")', 'log.error("x %s", e)',
     'log.error("x " + str(e))', 'return {"message": e}', 'saved = e', 'log.error(e.args)',
@@ -107,7 +117,7 @@ def test_no_exception_text_is_used_directly(name):
     'log.error(traceback.format_exc())', 'log.error(sys.exc_info())',
 ])
 def test_the_source_rule_can_fail(line):
-    source = f"def f():\n    try:\n        pass\n    except Exception as e:\n        {line}\n"
+    source = _handler(line)
     assert _violations(source), line
 
 
@@ -116,7 +126,7 @@ def test_the_source_rule_can_fail(line):
     'log.error(type(e).__name__)', 'log.error(f"{e.msg} at line {e.lineno}")',
 ])
 def test_the_source_rule_accepts_the_safe_forms(line):
-    source = f"def f():\n    try:\n        pass\n    except Exception as e:\n        {line}\n"
+    source = _handler(line)
     assert _violations(source) == []
 
 
