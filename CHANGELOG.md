@@ -1,6 +1,35 @@
 # Stream-Mapparr CHANGELOG
 
-## 1.26.3462038 (2026-12-12)
+## 1.26.3611651 (2026-12-27)
+
+### Security
+
+- If you posted a container log publicly after running Probe Stream
+  Throughput, check it. A failed probe wrote the full stream URL to the log,
+  and that URL usually holds the provider user name and password. The log now
+  gives the stream id.
+- Error text no longer reaches the log, the result messages or the reports.
+  A database error can name the host and the login. Most errors now show their
+  type, for example `OperationalError`. Errors that only describe code, JSON or
+  a pattern keep their text.
+- Log lines give the id of an M3U source and not its name, which is often the
+  host name of the provider.
+
+### Added
+
+- **Rank Dead Streams Last**, off by default. Streams that IPTV Checker found
+  dead, black or frozen go after every other stream of the channel. Nothing is
+  removed, and a stream that was never tested is not treated as dead. Answers
+  issue #77.
+- **Prefer Catch-up Streams**, off by default. Streams with catch-up go ahead
+  of quality and source priority. The first stream is also the one that plays
+  live, so the live picture can be of lower quality.
+- Both settings apply to Sort, Preview, Match and Assign and Match US OTA.
+
+### Removed
+
+- The usage reporting, its setting and its code. The plugin sends no usage
+  data. Answers the Plugin Hub audit (issue #722).
 
 ### Fixed
 
@@ -8,6 +37,7 @@
   settings of the action that is running. It read them from the saved
   `settings.json` copy, so a change on the settings page did not always reach
   the sort.
+- Demote Placeholder Streams stored as the text "false" was read as on.
 
 ## 1.26.3331356 (2026-11-29)
 
