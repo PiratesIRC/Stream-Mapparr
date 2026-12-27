@@ -4598,6 +4598,29 @@ class Plugin:
         from apps.m3u.models import M3UAccount
         return list(M3UAccount.objects.all().values('id', 'name'))
 
+    # An M3U source name is often the provider's host name, and users paste the
+    # log into support threads, so log lines give the account id instead.
+    def _m3u_label_for_log(self, name, logger):
+        try:
+            for account in self._get_all_m3u_accounts(logger):
+                if account["name"] == name:
+                    return f"source {account['id']}"
+        except Exception as e:
+            logger.debug(f"[Stream-Mapparr] Could not look up the M3U source id: {_exc_label(e)}")
+        return "an unknown source"
+
+    @classmethod
+    def _m3u_order_for_log(cls, names, name_to_id):
+        return ", ".join(
+            ("every other source" if name == cls.M3U_WILDCARD else f"source {name_to_id[name]}")
+            + f" (priority {idx})" for idx, name in enumerate(names))
+
+    @staticmethod
+    def _m3u_missing_positions(selected_m3us_str, missing):
+        """Positions, from 1, of the typed entries that match no source."""
+        return ", ".join(str(i) for i, token in enumerate(selected_m3us_str.split(","), 1)
+                         if token.strip() in missing)
+
     def _get_stream_groups(self, logger):
         """Fetch distinct stream group titles via Django ORM."""
         group_titles = Stream.objects.values_list('channel_group__name', flat=True).distinct()
@@ -8498,7 +8521,8 @@ class Plugin:
                 m3u_priorities = self._resolve_m3u_priorities(selected_m3us_str, m3u_name_to_id)
                 selected_m3us = m3u_priorities["names"]
                 if m3u_priorities["missing"]:
-                    logger.warning(f"[Stream-Mapparr] M3U sources not found, ignored: {', '.join(m3u_priorities['missing'])}")
+                    positions = self._m3u_missing_positions(selected_m3us_str, m3u_priorities["missing"])
+                    logger.warning(f"[Stream-Mapparr] M3U Sources entries that match no source, ignored: number {positions} in the list")
                 if not m3u_priorities["priority_map"] and m3u_priorities["other_priority"] is None:
                     logger.warning("[Stream-Mapparr] None of the specified M3U sources were found. Using all streams.")
                     selected_m3us = []
@@ -8509,8 +8533,8 @@ class Plugin:
                     # Without a wildcard this filters to the named sources; with
                     # one it keeps every source and only sets the priority.
                     filtered_streams = self._apply_m3u_priorities(all_streams_data, m3u_priorities)
-                    logger.info(f"[Stream-Mapparr] Filtered streams from {len(all_streams_data)} to {len(filtered_streams)} based on M3U sources: {', '.join(selected_m3us)}")
-                    logger.info(f"[Stream-Mapparr] M3U priority order: {', '.join([f'{name} (priority {idx})' for idx, name in enumerate(selected_m3us)])}")
+                    logger.info(f"[Stream-Mapparr] Filtered streams from {len(all_streams_data)} to {len(filtered_streams)} based on M3U sources")
+                    logger.info(f"[Stream-Mapparr] M3U priority order: {self._m3u_order_for_log(selected_m3us, m3u_name_to_id)}")
                     all_streams_data = filtered_streams
             else:
                 selected_m3us = []
@@ -9403,7 +9427,8 @@ class Plugin:
 
         payload = settings_arg.get("payload") if isinstance(settings_arg, dict) else {}
         payload = payload or {}
-        account = payload.get("account_name") or payload.get("account") or "unknown"
+        account = self._m3u_label_for_log(
+            payload.get("account_name") or payload.get("account"), logger)
 
         # run() resets this in _execute_with_progress, which this direct path bypasses.
         self._op_total_items = None
@@ -9411,12 +9436,12 @@ class Plugin:
         lock_fd = self._acquire_m3u_refresh_flock(logger)
         if lock_fd is None:
             self._set_m3u_refresh_pending(logger)
-            logger.info(f"[Stream-Mapparr] [m3u_refresh] auto-match busy; queued rerun (account '{account}')")
+            logger.info(f"[Stream-Mapparr] [m3u_refresh] auto-match busy; queued rerun ({account})")
             return None
 
         result = None
         try:
-            logger.info(f"[Stream-Mapparr] [m3u_refresh] auto-match triggered by account '{account}'")
+            logger.info(f"[Stream-Mapparr] [m3u_refresh] auto-match triggered by {account}")
             while True:
                 self._clear_m3u_refresh_pending(logger)
 
@@ -10884,7 +10909,7 @@ class Plugin:
                     m3u_name_to_id = {m['name']: m['id'] for m in all_m3us if 'name' in m and 'id' in m}
                     m3u_priorities = self._resolve_m3u_priorities(selected_m3us_str, m3u_name_to_id)
                     if m3u_priorities["names"]:
-                        logger.info(f"[Stream-Mapparr] M3U priority order: {', '.join([f'{name} (priority {idx})' for idx, name in enumerate(m3u_priorities['names'])])}")
+                        logger.info(f"[Stream-Mapparr] M3U priority order: {self._m3u_order_for_log(m3u_priorities['names'], m3u_name_to_id)}")
                 except Exception as e:
                     logger.warning(f"[Stream-Mapparr] Could not fetch M3U sources for prioritization: {_exc_label(e)}")
             
