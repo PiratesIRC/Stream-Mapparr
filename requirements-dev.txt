@@ -19,6 +19,6 @@
 # whose code runs too long without handing the worker back (bug-117).
 
 pytest>=9.2.0
-rapidfuzz>=3.14.6
+rapidfuzz>=4.0.1
 pytz>=2026.6
 gevent==26.9.0
